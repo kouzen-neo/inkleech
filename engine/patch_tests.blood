@@ -1,0 +1,57 @@
+namespace mangaclean.engine
+
+test "large groups are split into parts that cover every pixel" {
+    let w: u64 = 1000
+    let h: u64 = 900
+    let rest: Vec<u8> = Vec.filled(w * h, 0)
+    let label: Vec<u32> = Vec.filled(w * h, 1)
+    for y in 100..800 { for x in 50..950 { if (x + y) % 5 == 0 { rest[y * w + x] = 1 } } }
+    let area = Box { x0: 50, y0: 100, x1: 950, y1: 800 }
+    let parts: u64 = 0
+    while next_part(rest, label, [false, true], area, w) is .Some(b) {
+        parts += 1
+        assert b.x1 - b.x0 <= ROOM && b.y1 - b.y0 <= ROOM && parts < 20
+        let x0 = start(b.x0, b.x1, w)
+        let y0 = start(b.y0, b.y1, h)
+        assert x0 <= b.x0 && b.x1 <= x0 + WINDOW && x0 + WINDOW <= w
+        assert y0 <= b.y0 && b.y1 <= y0 + WINDOW && y0 + WINDOW <= h
+        for y in b.y0..b.y1 { for x in b.x0..b.x1 { rest[y * w + x] = 0 } }
+    }
+    assert !rest.contains(1)
+}
+
+test "a page smaller than the square starts at its corner" {
+    assert start(10, 40, 300) == 0
+    assert start(600, 640, 700) == 700 - WINDOW
+}
+
+test "the cosine transform and its inverse give the picture back" {
+    provide { std.tasks.PoolTasks } {
+        let n: u64 = 16
+        let to: Vec<f32> = Vec.filled(n * n, 0.0)
+        let back: Vec<f32> = Vec.filled(n * n, 0.0)
+        for k in 0..n {
+            let size: f32 = if k == 0 { 0.25 } else { (0.125f32).sqrt() }
+            for x in 0..n {
+                let v = size * (3.14159265 * (x.to_f32() + 0.5) * k.to_f32() / 16.0).cos()
+                to[k * n + x] = v
+                back[x * n + k] = v
+            }
+        }
+        // 24 channels use both the wide and the narrow kernel.
+        let t = tensor(n, n, 24)
+        for i in 0..t.d.len() { t.d[i] = (i * 7 % 31).to_f32() }
+        let pool = Pool {}
+        let there = mix(mut pool, t, n, to, to)
+        let r = mix(mut pool, there, n, back, back)
+        for i in 0..t.d.len() { assert (r.d[i] - t.d[i]).abs() < 0.001 }
+    }
+}
+
+test "the fast sigmoid is close to the real one" {
+    for i in 0..160 {
+        let x = i.to_f32() * 0.25 - 20.0
+        let v = std.simd.f32x8.lane(sigmoid(std.simd.f32x8.splat(x)), 0)
+        assert (v - 1.0 / (1.0 + (-x).exp())).abs() < 0.000001
+    }
+}

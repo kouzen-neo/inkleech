@@ -1,0 +1,145 @@
+namespace mangaclean.engine
+
+/// Both networks: `find` marks the text, `fill` redraws what was behind it. Without `fill` the
+/// colors around a hole are spread into it.
+pub struct Models {
+    pub find: Network
+    pub fill: Option<Network>
+}
+
+/// One redrawn square and the hash of what went in.
+priv struct Patch { key: u64, rgb: Vec<u8> }
+
+/// The squares redrawn last. A page is erased again after every brush stroke, and most of its
+/// squares are the same as before.
+pub struct Patches { priv list: Vec<Patch> }
+
+pub fn Patches.new() -> Patches { Patches { list: [] } }
+
+/// Enough for a full page; a patch takes 0.8 MB.
+priv const PATCHES: u64 = 32
+/// What the model sees around a hole, at least.
+priv const CONTEXT: u64 = 72
+priv const ROOM: u64 = WINDOW - 2 * CONTEXT
+/// A picture whose colors differ less than this on average is black and white.
+priv const GRAY: u64 = 4
+
+/// Pixels from `x0`, `y0` up to `x1`, `y1`.
+@derive(Copy)
+priv struct Box { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+priv fn Box.add(mut a: Box, b: Box) {
+    a.x0 = std.num.min(a.x0, b.x0)
+    a.y0 = std.num.min(a.y0, b.y0)
+    a.x1 = std.num.max(a.x1, b.x1)
+    a.y1 = std.num.max(a.y1, b.y1)
+}
+
+priv fn Box.fits(a: Box) -> bool { a.x1 - a.x0 <= ROOM && a.y1 - a.y0 <= ROOM }
+
+/// Redraws the `rest` pixels (1) of a `w` x `h` page, one square at a time. Groups that fit in one
+/// square together are done together. `rest` is empty afterwards.
+pub fn redraw_groups(net: Network, mut seen: Patches, mut px: Vec<u8>, mut rest: Vec<u8>, label: Vec<u32>, count: u64, w: u64, h: u64) needs { std.tasks.Tasks } {
+    let boxes: Vec<Option<Box>> = [.None for _ in 0..count + 1]
+    for p in 0..w * h {
+        if rest[p] == 0 { continue }
+        let one = Box { x0: p % w, y0: p / w, x1: p % w + 1, y1: p / w + 1 }
+        let l = label[p].to_u64()
+        if boxes[l] is .Some(b) { one.add(b) }
+        boxes[l] = .Some(one)
+    }
+    for l in 1..count + 1 {
+        let area = match boxes[l] { .Some(b) => b, .None => continue }
+        boxes[l] = .None
+        let chosen: Vec<bool> = Vec.filled(count + 1, false)
+        chosen[l] = true
+        for m in l + 1..count + 1 {
+            if boxes[m] is .Some(b) {
+                let both = area
+                both.add(b)
+                if both.fits() { area = both; chosen[m] = true; boxes[m] = .None }
+            }
+        }
+        // A group larger than a square takes several, each starting from what the last one drew.
+        while next_part(rest, label, chosen, area, w) is .Some(part) {
+            redraw_part(net, mut seen, mut px, mut rest, label, chosen, part, w, h)
+        }
+    }
+}
+
+/// The part of the chosen pixels in `area` to do next: from the top, then from the left.
+priv fn next_part(rest: Vec<u8>, label: Vec<u32>, chosen: Vec<bool>, area: Box, w: u64) -> Option<Box> {
+    let found: Option<Box> = .None
+    for y in area.y0..area.y1 {
+        if found is .Some(f) && y >= f.y0 + ROOM { break }
+        for x in area.x0..area.x1 {
+            let p = y * w + x
+            if rest[p] == 0 || !chosen[label[p].to_u64()] { continue }
+            let one = Box { x0: x, y0: y, x1: x + 1, y1: y + 1 }
+            if found is .Some(f) { one.add(f) }
+            found = .Some(one)
+        }
+    }
+    let f = found?
+    .Some(Box { x0: f.x0, y0: f.y0, x1: std.num.min(f.x1, f.x0 + ROOM), y1: f.y1 })
+}
+
+/// Where a square starts so that `from..to` is in its middle, without leaving a side of `n`.
+priv fn start(from: u64, to: u64, n: u64) -> u64 {
+    if n <= WINDOW { return 0 }
+    let margin = (WINDOW - (to - from)) / 2
+    std.num.min(if from > margin { from - margin } else { 0 }, n - WINDOW)
+}
+
+priv fn redraw_part(net: Network, mut seen: Patches, mut px: Vec<u8>, mut rest: Vec<u8>, label: Vec<u32>, chosen: Vec<bool>, part: Box, w: u64, h: u64) needs { std.tasks.Tasks } {
+    let x0 = start(part.x0, part.x1, w)
+    let y0 = start(part.y0, part.y1, h)
+    let rgb: Vec<u8> = Vec.filled(WINDOW * WINDOW * 3, 0)
+    let hole: Vec<u8> = Vec.filled(WINDOW * WINDOW, 0)
+    let color: u64 = 0
+    let known: u64 = 1
+    for y in 0..WINDOW {
+        // A page smaller than the square is continued with its last row and column.
+        let row = std.num.min(y0 + y, h - 1) * w
+        for x in 0..WINDOW {
+            let p = row + std.num.min(x0 + x, w - 1)
+            let q = y * WINDOW + x
+            for c in 0..3u64 { rgb[q * 3 + c] = px[p * 4 + c] }
+            if rest[p] != 0 { hole[q] = 1; continue }
+            let top = std.num.max(std.num.max(px[p * 4], px[p * 4 + 1]), px[p * 4 + 2])
+            let low = std.num.min(std.num.min(px[p * 4], px[p * 4 + 1]), px[p * 4 + 2])
+            color += (top - low).to_u64()
+            known += 1
+        }
+    }
+    let i = seen.redraw(net, move rgb, hole)
+    let gray = color < known * GRAY
+    for y in part.y0..part.y1 {
+        for x in part.x0..part.x1 {
+            let p = y * w + x
+            if rest[p] == 0 || !chosen[label[p].to_u64()] { continue }
+            let q = ((y - y0) * WINDOW + x - x0) * 3
+            let v = [seen.list[i].rgb[q], seen.list[i].rgb[q + 1], seen.list[i].rgb[q + 2]]
+            if gray {
+                let l = ((v[0].to_u64() * 77 + v[1].to_u64() * 150 + v[2].to_u64() * 29 + 128) / 256).to_u8()
+                v = [l, l, l]
+            }
+            for c in 0..3u64 { px[p * 4 + c] = v[c] }
+            rest[p] = 0
+        }
+    }
+}
+
+/// The index of the redrawn square, from memory when the same one was done before.
+priv fn Patches.redraw(mut seen: Patches, net: Network, move rgb: Vec<u8>, hole: Vec<u8>) -> u64 needs { std.tasks.Tasks } {
+    // What is under the hole does not change the result.
+    for p in 0..hole.len() { if hole[p] != 0 { for c in 0..3u64 { rgb[p * 3 + c] = 0 } } }
+    let hash = std.hash.Xxh64.new(0)
+    hash.update(rgb)
+    hash.update(hole)
+    let key = hash.finish()
+    for i in 0..seen.list.len() { if seen.list[i].key == key { return i } }
+    if seen.list.len() >= PATCHES { seen.list = seen.list.slice(1, seen.list.len()) }
+    seen.list.push(Patch { key, rgb: net.redraw(rgb, hole) })
+    seen.list.len() - 1
+}

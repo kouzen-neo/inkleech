@@ -5,33 +5,39 @@ priv fn flat(w: u64, h: u64, v: u8) -> image.Image {
 }
 
 test "text in a flat bubble is filled with the bubble color" {
-    let g = flat(40, 30, 250)
-    let text: Vec<u8> = Vec.filled(1200, 0)
-    for y in 10..20 { for x in 12..14 { text[y * 40 + x] = 1; for c in 0..3u64 { g.pixels[(y * 40 + x) * 4 + c] = 0 } } }
-    let r = erase(g, text)
-    for v in r.pixels { assert v == 250 }
+    provide { std.tasks.PoolTasks } {
+        let g = flat(40, 30, 250)
+        let text: Vec<u8> = Vec.filled(1200, 0)
+        for y in 10..20 { for x in 12..14 { text[y * 40 + x] = 1; for c in 0..3u64 { g.pixels[(y * 40 + x) * 4 + c] = 0 } } }
+        let r = erase(g, text, .None, mut Patches.new())
+        for v in r.pixels { assert v == 250 }
+    }
 }
 
 test "text over a gradient is inpainted close to the original and the rest is unchanged" {
-    let g = flat(120, 60, 255)
-    for y in 0..60 { for x in 0..120 { for c in 0..3u64 { g.pixels[(y * 120 + x) * 4 + c] = (x * 2).to_u8() } } }
-    let original = g.pixels.clone()
-    let text: Vec<u8> = Vec.filled(7200, 0)
-    for y in 20..40 { for x in 50..60 { text[y * 120 + x] = 1; for c in 0..3u64 { g.pixels[(y * 120 + x) * 4 + c] = 255 } } }
-    let r = erase(g, text)
-    for p in 0..7200 {
-        let a = r.pixels[p * 4].to_i64()
-        let b = original[p * 4].to_i64()
-        // The hole spans 32 color levels; a flat fill would miss by 16.
-        assert (a - b).abs() < 16
-        if p / 120 < 16 { assert a == b }
+    provide { std.tasks.PoolTasks } {
+        let g = flat(120, 60, 255)
+        for y in 0..60 { for x in 0..120 { for c in 0..3u64 { g.pixels[(y * 120 + x) * 4 + c] = (x * 2).to_u8() } } }
+        let original = g.pixels.clone()
+        let text: Vec<u8> = Vec.filled(7200, 0)
+        for y in 20..40 { for x in 50..60 { text[y * 120 + x] = 1; for c in 0..3u64 { g.pixels[(y * 120 + x) * 4 + c] = 255 } } }
+        let r = erase(g, text, .None, mut Patches.new())
+        for p in 0..7200 {
+            let a = r.pixels[p * 4].to_i64()
+            let b = original[p * 4].to_i64()
+            // The hole spans 48 color levels; a flat fill would miss by 24.
+            assert (a - b).abs() < 24
+            if p / 120 < 13 { assert a == b }
+        }
     }
 }
 
 test "a page with no text and a page of only text both survive" {
-    let g = flat(8, 8, 90)
-    assert erase(g, Vec.filled(64, 0)).pixels == g.pixels
-    assert erase(g, Vec.filled(64, 1)).pixels == g.pixels
+    provide { std.tasks.PoolTasks } {
+        let g = flat(8, 8, 90)
+        assert erase(g, Vec.filled(64, 0), .None, mut Patches.new()).pixels == g.pixels
+        assert erase(g, Vec.filled(64, 1), .None, mut Patches.new()).pixels == g.pixels
+    }
 }
 
 test "a damaged model file is refused" {

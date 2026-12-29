@@ -4,6 +4,8 @@ const SIDE: u64 = 1024
 const OVERLAP: u64 = 128
 /// Letters are grown by this much so their soft edges are erased too.
 const GROW: u64 = 3
+/// How much further letters on art are grown; at most `JOIN`.
+const OUTLINE: u64 = 4
 /// Letters closer than twice this belong to one group.
 const JOIN: u64 = 7
 const RING: u64 = 4
@@ -213,8 +215,8 @@ priv fn inpaint(mut px: Vec<u8>, m: Vec<u8>, w: u64, h: u64) {
 }
 
 /// Erases the `text` pixels (1) from the page. A group on a flat color is filled with that color;
-/// the rest is inpainted from its surroundings.
-pub fn erase(g: image.Image, text: Vec<u8>) -> image.Image
+/// the rest is redrawn by `fill`, or inpainted from its surroundings without it.
+pub fn erase(g: image.Image, text: Vec<u8>, fill: Option<Network>, mut seen: Patches) -> image.Image needs { std.tasks.Tasks }
     requires text.len() == g.w.to_u64() * g.h.to_u64() && g.pixels.len() == text.len() * 4
 {
     let w = g.w.to_u64()
@@ -235,10 +237,10 @@ pub fn erase(g: image.Image, text: Vec<u8>) -> image.Image
     let color: Vec<u8> = Vec.filled((count + 1) * 3, 0)
     for l in 1..count + 1 {
         for c in 0..3u64 {
-            let seen: u32 = 0
+            let below: u32 = 0
             for v in 0..256u64 {
-                seen += hist[l * 768 + c * 256 + v]
-                if seen * 2 >= total[l] { color[l * 3 + c] = v.to_u8(); break }
+                below += hist[l * 768 + c * 256 + v]
+                if below * 2 >= total[l] { color[l * 3 + c] = v.to_u8(); break }
             }
         }
     }
@@ -266,10 +268,14 @@ pub fn erase(g: image.Image, text: Vec<u8>) -> image.Image
             has_rest = true
         }
     }
-    if has_rest { inpaint(mut px, rest, w, h) }
+    if has_rest {
+        // Lettering on art often has an outline or a shadow that the mask leaves out.
+        let wide = dilate(rest, w, h, OUTLINE, true)
+        for p in 0..n { if wide[p] != 0 && cover[p] == 0 { rest[p] = 1 } }
+        match fill {
+            .Some(net) => redraw_groups(net, mut seen, mut px, mut rest, label, count, w, h)
+            .None => inpaint(mut px, rest, w, h)
+        }
+    }
     image.Image { w: g.w, h: g.h, pixels: move px }
-}
-
-pub fn Network.clean(j: Network, g: image.Image) -> image.Image needs { std.tasks.Tasks } {
-    erase(g, j.find_text(g))
 }

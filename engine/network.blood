@@ -1,6 +1,6 @@
 namespace mangaclean.engine
 
-// A small inference engine for the TextSeg model (the MTC1 format written by tools/convert.py).
+// A small inference engine for the TextSeg and Hayai models (the MTC1 format, see tools/mtc.py).
 // Tensors are NHWC. The channel count in memory is rounded up to a multiple of 8, so every
 // loop works on full f32x8 vectors.
 
@@ -66,7 +66,7 @@ pub fn Network.read(b: [u8]) -> Network fails { BadModel } {
             ic: read_u32(b, p + 16), oc: read_u32(b, p + 20), k: read_u32(b, p + 24), stride: read_u32(b, p + 28)
             act: read_u32(b, p + 32), weights: read_u32(b, p + 36), bias: read_u32(b, p + 40)
         }
-        if o.a >= nslot || o.b >= nslot || o.out >= nslot || o.kind > 6 { fail BadModel { reason: "unknown operation" } }
+        if o.a >= nslot || (o.b >= nslot && o.kind != 0 && o.kind != 7) || o.out >= nslot || o.kind > 14 { fail BadModel { reason: "unknown operation" } }
         ops.push(o)
     }
     let weights: Vec<f32> = Vec.filled(nf, 0.0)
@@ -87,7 +87,28 @@ priv fn activate(v: simd<f32, 8>, act: u64) -> simd<f32, 8> {
         let g = std.simd.f32x8.clamp(std.simd.f32x8.fma(v, std.simd.f32x8.splat(0.16666667), std.simd.f32x8.splat(0.5)), 0.0, 1.0)
         return if act == 2 { std.simd.f32x8.mul(v, g) } else { g }
     }
+    if act == 5 { return sigmoid(v) }
+    if act == 6 { return std.simd.f32x8.mul(v, sigmoid(v)) }
     v
+}
+
+/// 1 / (1 + e^-v) as a ratio of two polynomials; off by less than 0.000001.
+@inline(always)
+priv fn sigmoid(v: simd<f32, 8>) -> simd<f32, 8> {
+    let x = std.simd.f32x8.clamp(v, -18.0, 18.0)
+    let q = std.simd.f32x8.mul(x, x)
+    let a = std.simd.f32x8.splat(0.0000000000437031012579801)
+    a = std.simd.f32x8.fma(a, q, std.simd.f32x8.splat(0.000000115627324459942))
+    a = std.simd.f32x8.fma(a, q, std.simd.f32x8.splat(0.0000608574864600143))
+    a = std.simd.f32x8.fma(a, q, std.simd.f32x8.splat(0.00851377133304701))
+    a = std.simd.f32x8.fma(a, q, std.simd.f32x8.splat(0.248287947061529))
+    let b = std.simd.f32x8.splat(0.000000000000610247389755681)
+    b = std.simd.f32x8.fma(b, q, std.simd.f32x8.splat(0.00000000576102136993427))
+    b = std.simd.f32x8.fma(b, q, std.simd.f32x8.splat(0.00000629106785017040))
+    b = std.simd.f32x8.fma(b, q, std.simd.f32x8.splat(0.00170198817374094))
+    b = std.simd.f32x8.fma(b, q, std.simd.f32x8.splat(0.116817656904453))
+    b = std.simd.f32x8.fma(b, q, std.simd.f32x8.splat(0.993151921023180))
+    std.simd.f32x8.add(std.simd.f32x8.div(std.simd.f32x8.mul(x, a), b), std.simd.f32x8.splat(0.5))
 }
 
 priv fn tensor(h: u64, w: u64, c: u64) -> Tensor {
@@ -95,19 +116,43 @@ priv fn tensor(h: u64, w: u64, c: u64) -> Tensor {
     Tensor { h, w, c, cs, d: Vec.filled(h * w * cs, 0.0) }
 }
 
+/// Buffers of tensors no longer needed. Getting fresh memory for every step would take longer than
+/// many of the steps.
+priv struct Pool { spare: Vec<Vec<f32>> = [] }
+
+/// A tensor with old numbers in it, for a step that writes all of it.
+priv fn Pool.tensor(mut pool: Pool, h: u64, w: u64, c: u64) -> Tensor {
+    let cs = round8(c)
+    for i in 0..pool.spare.len() {
+        if pool.spare[i].len() == h * w * cs { return Tensor { h, w, c, cs, d: pool.spare.swap_remove(i) ?? [] } }
+    }
+    tensor(h, w, c)
+}
+
+priv fn Pool.give(mut pool: Pool, move t: Tensor) { if t.d.len() > 0 { pool.spare.push(t.d) } }
+
 /// A copy of `t` with a zero border of `p`, so convolutions need no edge cases.
-priv fn pad_edges(t: Tensor, p: u64) -> Tensor needs { std.tasks.Tasks } {
-    let r = tensor(t.h + 2 * p, t.w + 2 * p, t.c)
+priv fn pad_edges(mut pool: Pool, t: Tensor, p: u64) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(t.h + 2 * p, t.w + 2 * p, t.c)
     let line = r.w * r.cs
     let fill = t.w * t.cs
     let src = t.d.view_of()
     let dst = r.d.items.slice_mut(p * line, (p + t.h) * line)
     let shift = p * r.cs
+    let clear = std.simd.f32x8.splat(0.0)
     std.tasks.par_for_chunks_mut(mut dst, line * 32) { ci, mut ch =>
         for j in 0..ch.len() / line {
             let s = src[(ci * 32 + j) * fill..(ci * 32 + j + 1) * fill]
+            for x in 0..shift / 8 {
+                std.simd.f32x8.store_slice(clear, mut ch, j * line + x * 8)
+                std.simd.f32x8.store_slice(clear, mut ch, j * line + shift + fill + x * 8)
+            }
             for x in 0..fill / 8 { std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(s, x * 8), mut ch, j * line + shift + x * 8) }
         }
+    }
+    for i in 0..p * line {
+        r.d[i] = 0.0
+        r.d[(p + t.h) * line + i] = 0.0
     }
     r
 }
@@ -191,56 +236,64 @@ priv fn kernel1x8(src: [f32], w: [f32], bias: [f32], mut dst: [f32], at: u64, x0
     std.simd.f32x8.store_slice(activate(a, act), mut dst, at)
 }
 
-priv fn conv(t: Tensor, o: Op, weights: [f32]) -> Tensor needs { std.tasks.Tasks } {
+/// `dilation` spreads the kernel out. The input channels start at `o.b`.
+priv fn conv(mut pool: Pool, t: Tensor, o: Op, s: u64, dilation: u64, weights: [f32]) -> Tensor needs { std.tasks.Tasks } {
     let k = o.k
-    let s = o.stride
-    let r = tensor((t.h + s - 1) / s, (t.w + s - 1) / s, o.oc)
-    let padded: Tensor = if k > 1 { pad_edges(t, k / 2) } else { Tensor {} }
-    let src = if k > 1 { padded.d.view_of() } else { t.d.view_of() }
+    let r = pool.tensor((t.h + s - 1) / s, (t.w + s - 1) / s, o.oc)
+    let border = k / 2 * dilation
+    let padded: Tensor = if k > 1 { pad_edges(mut pool, t, border) } else { Tensor {} }
+    let whole = if k > 1 { padded.d.view_of() } else { t.d.view_of() }
+    let src = whole[o.b..whole.len()]
     let ics = t.cs
-    let lb = (t.w + k / 2 * 2) * ics
+    let lb = (t.w + border * 2) * ics
     let cs = r.cs
-    let rw = r.w
+    // Without neighbors to look at, rows can be of any length: a multiple of 6 suits the kernel best.
+    let rw = if k == 1 && s == 1 { std.num.min(r.w * r.h, 192) } else { r.w }
     let line = rw * cs
     let ic = o.ic
     let act = o.act
     let unit = k * k * ic
     let w = weights[o.weights..o.weights + unit * cs]
     let bias = weights[o.bias..o.bias + cs]
-    let rows: u64 = 4
-    let dst = r.d.items.slice_mut(0, r.h * line)
+    let rows: u64 = if k == 1 && s == 1 { 1 } else { 4 }
+    let step = if k == 1 && s == 1 { rw * ics } else { s * lb }
+    let dst = r.d.items.slice_mut(0, r.h * r.w * cs)
     std.tasks.par_for_chunks_mut(mut dst, line * rows) { ci, mut ch =>
         let g: u64 = 0
         while g < cs {
             let lw: u64 = if g + 16 <= cs { 16 } else { 8 }
             let wg = w[g * unit..(g + lw) * unit]
             let bg = bias[g..g + lw]
-            for j in 0..ch.len() / line {
-                let y = (ci * rows + j) * s * lb
+            for j in 0..(ch.len() + line - 1) / line {
+                let y = (ci * rows + j) * step
+                let n = std.num.min(rw, ch.len() / cs - j * rw)
                 let x: u64 = 0
-                if lw == 16 {
-                    while x + 6 <= rw {
-                        kernel6x16(src, wg, bg, mut ch, j * line + x * cs + g, cs, y + x * s * ics, k, s * ics, lb, ic, ics, act)
+                if lw == 16 && n >= 6 {
+                    while x < n {
+                        // The last step may go over some pixels twice.
+                        x = std.num.min(x, n - 6)
+                        kernel6x16(src, wg, bg, mut ch, j * line + x * cs + g, cs, y + x * s * ics, k, s * ics, lb * dilation, ic, ics * dilation, act)
                         x += 6
                     }
                 }
-                while x < rw {
-                    kernel1x8(src, wg, bg, mut ch, j * line + x * cs + g, y + x * s * ics, k, lb, ic, ics, lw, 0, act)
-                    if lw == 16 { kernel1x8(src, wg, bg, mut ch, j * line + x * cs + g + 8, y + x * s * ics, k, lb, ic, ics, lw, 8, act) }
+                while x < n {
+                    kernel1x8(src, wg, bg, mut ch, j * line + x * cs + g, y + x * s * ics, k, lb * dilation, ic, ics * dilation, lw, 0, act)
+                    if lw == 16 { kernel1x8(src, wg, bg, mut ch, j * line + x * cs + g + 8, y + x * s * ics, k, lb * dilation, ic, ics * dilation, lw, 8, act) }
                     x += 1
                 }
             }
             g += lw
         }
     }
+    pool.give(move padded)
     r
 }
 
-priv fn conv_dw(t: Tensor, o: Op, weights: [f32]) -> Tensor needs { std.tasks.Tasks } {
+priv fn conv_dw(mut pool: Pool, t: Tensor, o: Op, weights: [f32]) -> Tensor needs { std.tasks.Tasks } {
     let k = o.k
     let s = o.stride
-    let r = tensor((t.h + s - 1) / s, (t.w + s - 1) / s, o.oc)
-    let padded = pad_edges(t, k / 2)
+    let r = pool.tensor((t.h + s - 1) / s, (t.w + s - 1) / s, o.oc)
+    let padded = pad_edges(mut pool, t, k / 2)
     let src = padded.d.view_of()
     let cs = r.cs
     let lb = padded.w * cs
@@ -268,11 +321,12 @@ priv fn conv_dw(t: Tensor, o: Op, weights: [f32]) -> Tensor needs { std.tasks.Ta
             }
         }
     }
+    pool.give(move padded)
     r
 }
 
-priv fn mean_pool(t: Tensor) -> Tensor {
-    let r = tensor(1, 1, t.c)
+priv fn mean_pool(mut pool: Pool, t: Tensor) -> Tensor {
+    let r = pool.tensor(1, 1, t.c)
     let src = t.d.view_of()
     let dst = r.d.items.slice_mut(0, r.cs)
     let inv = std.simd.f32x8.splat(1.0 / (t.h * t.w).to_f32())
@@ -291,9 +345,12 @@ priv fn mean_pool(t: Tensor) -> Tensor {
     r
 }
 
-/// With `scale`, multiplies each channel by `b` (1 x 1 x c). Otherwise adds two tensors of the same size.
-priv fn combine(a: Tensor, b: Tensor, scale: bool) -> Tensor needs { std.tasks.Tasks } {
-    let r = tensor(a.h, a.w, a.c)
+@derive(Copy)
+priv enum Join { Add, Multiply, Scale }
+
+/// Joins two tensors of the same size; for `Scale`, `b` holds one number per channel.
+priv fn combine(mut pool: Pool, a: Tensor, b: Tensor, join: Join, act: u64) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(a.h, a.w, a.c)
     let sa = a.d.view_of()
     let sb = b.d.view_of()
     let cs = a.cs
@@ -304,16 +361,21 @@ priv fn combine(a: Tensor, b: Tensor, scale: bool) -> Tensor needs { std.tasks.T
         let i: u64 = 0
         while i < ch.len() {
             let va = std.simd.f32x8.load_slice(sa, ofs + i)
-            let v = if scale { std.simd.f32x8.mul(va, std.simd.f32x8.load_slice(sb, i % cs)) } else { std.simd.f32x8.add(va, std.simd.f32x8.load_slice(sb, ofs + i)) }
-            std.simd.f32x8.store_slice(v, mut ch, i)
+            let v = match join {
+                .Add => std.simd.f32x8.add(va, std.simd.f32x8.load_slice(sb, ofs + i))
+                .Multiply => std.simd.f32x8.mul(va, std.simd.f32x8.load_slice(sb, ofs + i))
+                .Scale => std.simd.f32x8.mul(va, std.simd.f32x8.load_slice(sb, i % cs))
+            }
+            std.simd.f32x8.store_slice(activate(v, act), mut ch, i)
             i += 8
         }
     }
     r
 }
 
-priv fn concat(a: Tensor, b: Tensor) -> Tensor needs { std.tasks.Tasks } {
-    let r = tensor(a.h, a.w, a.c + b.c)
+/// Puts the channels of `b` after those of `a`, padding included.
+priv fn concat(mut pool: Pool, a: Tensor, b: Tensor) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(a.h, a.w, a.cs + b.c)
     let sa = a.d.view_of()
     let sb = b.d.view_of()
     let ca = a.cs
@@ -339,8 +401,8 @@ priv fn concat(a: Tensor, b: Tensor) -> Tensor needs { std.tasks.Tasks } {
     r
 }
 
-priv fn upsample2(t: Tensor) -> Tensor needs { std.tasks.Tasks } {
-    let r = tensor(t.h * 2, t.w * 2, t.c)
+priv fn upsample2(mut pool: Pool, t: Tensor) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(t.h * 2, t.w * 2, t.c)
     let src = t.d.view_of()
     let cs = t.cs
     let tw = t.w
@@ -361,13 +423,182 @@ priv fn upsample2(t: Tensor) -> Tensor needs { std.tasks.Tasks } {
     r
 }
 
+/// Doubles height and width with bilinear smoothing: each new pixel is 3/4 its own and 1/4 the next one.
+priv fn smooth2(mut pool: Pool, t: Tensor) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(t.h * 2, t.w * 2, t.c)
+    let src = t.d.view_of()
+    let cs = t.cs
+    let tw = t.w
+    let th = t.h
+    let line = tw * 2 * cs
+    let dst = r.d.items.slice_mut(0, r.h * line)
+    let near = std.simd.f32x8.splat(0.75)
+    let far = std.simd.f32x8.splat(0.25)
+    std.tasks.par_for_chunks_mut(mut dst, line * 8) { ci, mut ch =>
+        for j in 0..ch.len() / line {
+            let (y0, y1) = halves(ci * 8 + j, th)
+            for x in 0..tw * 2 {
+                let (x0, x1) = halves(x, tw)
+                let i: u64 = 0
+                while i < cs {
+                    let a = std.simd.f32x8.fma(std.simd.f32x8.load_slice(src, (y0 * tw + x0) * cs + i), near, std.simd.f32x8.mul(std.simd.f32x8.load_slice(src, (y0 * tw + x1) * cs + i), far))
+                    let b = std.simd.f32x8.fma(std.simd.f32x8.load_slice(src, (y1 * tw + x0) * cs + i), near, std.simd.f32x8.mul(std.simd.f32x8.load_slice(src, (y1 * tw + x1) * cs + i), far))
+                    std.simd.f32x8.store_slice(std.simd.f32x8.fma(a, near, std.simd.f32x8.mul(b, far)), mut ch, j * line + x * cs + i)
+                    i += 8
+                }
+            }
+        }
+    }
+    r
+}
+
+/// The two source pixels of doubled pixel `i`, the nearest first.
+@inline
+priv fn halves(i: u64, n: u64) -> (u64, u64) {
+    let a = i / 2
+    if i % 2 == 0 { (a, if a > 0 { a - 1 } else { 0 }) } else { (a, std.num.min(a + 1, n - 1)) }
+}
+
+/// The mean of each 2 x 2 block.
+priv fn half(mut pool: Pool, t: Tensor) -> Tensor {
+    let r = pool.tensor(t.h / 2, t.w / 2, t.c)
+    for y in 0..r.h {
+        for x in 0..r.w {
+            for c in 0..t.c {
+                let p = (y * 2 * t.w + x * 2) * t.cs + c
+                let q = p + t.w * t.cs
+                r.d[(y * r.w + x) * r.cs + c] = (t.d[p] + t.d[p + t.cs] + t.d[q] + t.d[q + t.cs]) * 0.25
+            }
+        }
+    }
+    r
+}
+
+/// Channels `from` to `from + c`; `from` is a multiple of 8.
+priv fn slice(mut pool: Pool, t: Tensor, from: u64, c: u64) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(t.h, t.w, c)
+    let src = t.d.view_of()
+    let cs = r.cs
+    let ts = t.cs
+    let rows = t.w * 8
+    let dst = r.d.items.slice_mut(0, r.h * r.w * cs)
+    std.tasks.par_for_chunks_mut(mut dst, rows * cs) { ci, mut ch =>
+        for x in 0..ch.len() / cs {
+            let i: u64 = 0
+            while i < cs {
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(src, (ci * rows + x) * ts + from + i), mut ch, x * cs + i)
+                i += 8
+            }
+        }
+    }
+    r
+}
+
+/// Gated unit: the first `c` channels through SiLU, times the sigmoid of the other `c`.
+priv fn gate(mut pool: Pool, t: Tensor, c: u64) -> Tensor needs { std.tasks.Tasks } {
+    let r = pool.tensor(t.h, t.w, c)
+    let src = t.d.view_of()
+    let ts = t.cs
+    let rows = t.w * 8
+    let dst = r.d.items.slice_mut(0, r.h * r.w * c)
+    std.tasks.par_for_chunks_mut(mut dst, rows * c) { ci, mut ch =>
+        for x in 0..ch.len() / c {
+            let p = (ci * rows + x) * ts
+            let i: u64 = 0
+            while i < c {
+                let v = activate(std.simd.f32x8.load_slice(src, p + i), 6)
+                std.simd.f32x8.store_slice(std.simd.f32x8.mul(v, sigmoid(std.simd.f32x8.load_slice(src, p + c + i))), mut ch, x * c + i)
+                i += 8
+            }
+        }
+    }
+    r
+}
+
+/// `n` vectors of `lw` channels, `step` apart in `src`, packed side by side.
+@inline(always)
+priv fn gather(src: [f32], from: u64, step: u64, n: u64, lw: u64, mut panel: [f32]) {
+    for i in 0..n {
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(src, from + i * step), mut panel, i * lw)
+        if lw == 16 { std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(src, from + i * step + 8), mut panel, i * 16 + 8) }
+    }
+}
+
+/// Vectors `u0` to `u1` of `m` x `panel`, written `step` apart from `at`. The same sum as a 1 x 1
+/// convolution with the matrix as the image.
+@inline(always)
+priv fn multiply(m: [f32], panel: [f32], zero: [f32], n: u64, u0: u64, u1: u64, lw: u64, mut dst: [f32], at: u64, step: u64) {
+    let u = u0
+    if lw == 16 && u1 - u0 >= 6 {
+        while u < u1 {
+            u = std.num.min(u, u1 - 6)
+            kernel6x16(m, panel, zero, mut dst, at + (u - u0) * step, step, u * n, 1, n, 0, n, 0, 0)
+            u += 6
+        }
+    }
+    while u < u1 {
+        kernel1x8(m, panel, zero, mut dst, at + (u - u0) * step, u * n, 1, 0, n, 0, lw, 0, 0)
+        if lw == 16 { kernel1x8(m, panel, zero, mut dst, at + (u - u0) * step + 8, u * n, 1, 0, n, 0, lw, 8, 0) }
+        u += 1
+    }
+}
+
+/// Mixes whole rows with `across` and then whole columns with `down` (`n` x `n` each): the cosine
+/// transform or its inverse.
+priv fn mix(mut pool: Pool, t: Tensor, n: u64, across: [f32], down: [f32]) -> Tensor needs { std.tasks.Tasks }
+    requires t.h == n && t.w == n
+{
+    let cs = t.cs
+    let line = n * cs
+    let zeros: Vec<f32> = Vec.filled(16, 0.0)
+    let zero = zeros.view_of()
+    let src = t.d.view_of()
+    let a = pool.tensor(n, n, t.c)
+    let da = a.d.items.slice_mut(0, n * line)
+    std.tasks.par_for_chunks_mut(mut da, line * 4) { ci, mut ch =>
+        let panel: Vec<f32> = Vec.filled(n * 16, 0.0)
+        for j in 0..ch.len() / line {
+            let g: u64 = 0
+            while g < cs {
+                let lw: u64 = if g + 16 <= cs { 16 } else { 8 }
+                gather(src, (ci * 4 + j) * line + g, cs, n, lw, mut panel.items.slice_mut(0, n * lw))
+                multiply(across, panel.items.slice(0, n * lw), zero, n, 0, n, lw, mut ch, j * line + g, cs)
+                g += lw
+            }
+        }
+    }
+    let half_done = a.d.view_of()
+    let r = pool.tensor(n, n, t.c)
+    let dr = r.d.items.slice_mut(0, n * line)
+    std.tasks.par_for_chunks_mut(mut dr, line * 16) { ci, mut ch =>
+        let panel: Vec<f32> = Vec.filled(n * 16, 0.0)
+        let u0 = ci * 16
+        let u1 = u0 + ch.len() / line
+        for x in 0..n {
+            let g: u64 = 0
+            while g < cs {
+                let lw: u64 = if g + 16 <= cs { 16 } else { 8 }
+                gather(half_done, x * cs + g, line, n, lw, mut panel.items.slice_mut(0, n * lw))
+                multiply(down, panel.items.slice(0, n * lw), zero, n, u0, u1, lw, mut ch, x * cs + g, line)
+                g += lw
+            }
+        }
+    }
+    pool.give(move a)
+    r
+}
+
+priv fn constant(mut pool: Pool, o: Op, weights: [f32]) -> Tensor {
+    let r = pool.tensor(o.k, o.k, o.oc)
+    for i in 0..r.d.len() { r.d[i] = weights[o.weights + i] }
+    r
+}
+
 /// Runs the network on tightly packed `w` x `h` RGB (multiples of 32). Returns logits: text in
 /// channel 0, bubble interior in channel 1; above zero means a probability over 50%.
 pub fn Network.run(j: Network, rgb: [u8], w: u64, h: u64) -> Tensor needs { std.tasks.Tasks }
     requires w % 32 == 0 && h % 32 == 0 && w > 0 && h > 0 && rgb.len() == w * h * 3
 {
-    let slots: Vec<Tensor> = Vec.with_capacity<Tensor>(j.slots)
-    for _i in 0..j.slots { slots.push(Tensor {}) }
     let input = tensor(h, w, 3)
     let mean = j.mean
     let sd = j.std
@@ -378,19 +609,35 @@ pub fn Network.run(j: Network, rgb: [u8], w: u64, h: u64) -> Tensor needs { std.
             for c in 0..3u64 { ch[i * 8 + c] = (rgb[(p + i) * 3 + c].to_f32() / 255.0 - mean[c]) / sd[c] }
         }
     }
+    j.forward(move input)
+}
+
+/// Runs the network on a ready input.
+pub fn Network.forward(j: Network, move input: Tensor) -> Tensor needs { std.tasks.Tasks } {
+    let slots: Vec<Tensor> = Vec.with_capacity<Tensor>(j.slots)
+    for _i in 0..j.slots { slots.push(Tensor {}) }
     slots[0] = move input
+    let pool = Pool {}
     let weights = j.weights.view_of()
     for o in j.ops {
         let r = match o.kind {
-            0 => conv(slots[o.a], o, weights)
-            1 => conv_dw(slots[o.a], o, weights)
-            2 => mean_pool(slots[o.a])
-            3 => combine(slots[o.a], slots[o.b], true)
-            4 => combine(slots[o.a], slots[o.b], false)
-            5 => concat(slots[o.a], slots[o.b])
-            _ => upsample2(slots[o.a])
+            0 => conv(mut pool, slots[o.a], o, o.stride, 1, weights)
+            1 => conv_dw(mut pool, slots[o.a], o, weights)
+            2 => mean_pool(mut pool, slots[o.a])
+            3 => combine(mut pool, slots[o.a], slots[o.b], .Scale, o.act)
+            4 => combine(mut pool, slots[o.a], slots[o.b], .Add, o.act)
+            5 => concat(mut pool, slots[o.a], slots[o.b])
+            6 => upsample2(mut pool, slots[o.a])
+            7 => conv(mut pool, slots[o.a], o, 1, o.stride, weights)
+            8 => gate(mut pool, slots[o.a], o.oc)
+            9 => combine(mut pool, slots[o.a], slots[o.b], .Multiply, o.act)
+            10 => mix(mut pool, slots[o.a], o.k, weights[o.weights..o.weights + o.k * o.k], weights[o.bias..o.bias + o.k * o.k])
+            11 => constant(mut pool, o, weights)
+            12 => smooth2(mut pool, slots[o.a])
+            13 => slice(mut pool, slots[o.a], o.stride, o.oc)
+            _ => half(mut pool, slots[o.a])
         }
-        slots[o.out] = move r
+        pool.give(std.mem.replace(mut slots[o.out], move r))
     }
     let output = std.mem.replace(mut slots[j.output], Tensor {})
     move output

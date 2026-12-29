@@ -1,0 +1,91 @@
+namespace mangaclean.engine
+
+/// The side of the square the fill model sees.
+pub const WINDOW: u64 = 512
+priv const N: u64 = 256
+
+/// Redraws the `hole` pixels (1) of a `WINDOW` x `WINDOW` RGB picture; the others stay as they are.
+/// These are the first and last steps of Hayai Inpaint Nano: YCoCg color and a Haar wavelet, so the
+/// network works on half the size with 12 channels.
+pub fn Network.redraw(j: Network, rgb: Vec<u8>, hole: Vec<u8>) -> Vec<u8> needs { std.tasks.Tasks }
+    requires rgb.len() == WINDOW * WINDOW * 3 && hole.len() == WINDOW * WINDOW
+{
+    let input = tensor(N, N, 18)
+    let cs = input.cs
+    for y in 0..N {
+        for x in 0..N {
+            let v: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+            let start = (y * N + x) * cs
+            for q in 0..4u64 {
+                let p = (y * 2 + q / 2) * WINDOW + x * 2 + q % 2
+                if hole[p] != 0 { input.d[start + 12 + q] = 1.0; continue }
+                let r = rgb[p * 3].to_f32() / 127.5 - 1.0
+                let g = rgb[p * 3 + 1].to_f32() / 127.5 - 1.0
+                let b = rgb[p * 3 + 2].to_f32() / 127.5 - 1.0
+                v[q] = [r * 0.25 + g * 0.5 + b * 0.25, (r - b) * 0.5, g * 0.5 - r * 0.25 - b * 0.25]
+            }
+            for c in 0..3u64 {
+                input.d[start + c] = (v[0][c] + v[1][c] + v[2][c] + v[3][c]) * 0.25
+                input.d[start + 3 + c] = (v[0][c] + v[1][c] - v[2][c] - v[3][c]) * 0.25
+                input.d[start + 6 + c] = (v[0][c] - v[1][c] + v[2][c] - v[3][c]) * 0.25
+                input.d[start + 9 + c] = (v[0][c] - v[1][c] - v[2][c] + v[3][c]) * 0.25
+            }
+        }
+    }
+    let near: Vec<f32> = [(input.d[p * cs + 12] + input.d[p * cs + 13] + input.d[p * cs + 14] + input.d[p * cs + 15]) * 0.25 for p in 0..N * N]
+    near = blur(near, 4)
+    let far = blur(near, 8)
+    let bands: Vec<f32> = Vec.filled(N * N * 12, 0.0)
+    for p in 0..N * N {
+        input.d[p * cs + 16] = near[p]
+        input.d[p * cs + 17] = far[p]
+        for c in 0..12u64 { bands[p * 12 + c] = input.d[p * cs + c] }
+    }
+    let change = j.forward(move input)
+    let output = rgb.clone()
+    for y in 0..N {
+        for x in 0..N {
+            for q in 0..4u64 {
+                let p = (y * 2 + q / 2) * WINDOW + x * 2 + q % 2
+                if hole[p] == 0 { continue }
+                let v: [f32; 3] = [0.0, 0.0, 0.0]
+                for c in 0..3u64 {
+                    let b: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+                    for i in 0..4u64 { b[i] = bands[(y * N + x) * 12 + i * 3 + c] + change.d[(y * N + x) * change.cs + i * 3 + c] }
+                    let down = if q / 2 == 0 { b[1] } else { -b[1] }
+                    let side = if q % 2 == 0 { b[2] } else { -b[2] }
+                    let both = if q == 0 || q == 3 { b[3] } else { -b[3] }
+                    v[c] = b[0] + down + side + both
+                }
+                let base = v[0] - v[2]
+                output[p * 3] = level(base + v[1])
+                output[p * 3 + 1] = level(v[0] + v[2])
+                output[p * 3 + 2] = level(base - v[1])
+            }
+        }
+    }
+    output
+}
+
+@inline
+priv fn level(v: f32) -> u8 { std.num.clamp((v + 1.0) * 127.5 + 0.5, 0.0, 255.0).to_u8() }
+
+/// The mean of the square within `r` of each pixel; outside the picture counts as zero.
+priv fn blur(m: Vec<f32>, r: u64) -> Vec<f32> {
+    let a: Vec<f32> = Vec.filled(N * N, 0.0)
+    let b: Vec<f32> = Vec.filled(N * N, 0.0)
+    let part = 1.0 / (2 * r + 1).to_f32()
+    for y in 0..N {
+        for x in 0..N {
+            let t: f32 = 0.0
+            for k in (if x > r { x - r } else { 0 })..std.num.min(x + r + 1, N) { t += m[y * N + k] }
+            a[y * N + x] = t * part
+        }
+    }
+    for y in 0..N {
+        for k in (if y > r { y - r } else { 0 })..std.num.min(y + r + 1, N) {
+            for x in 0..N { b[y * N + x] += a[k * N + x] * part }
+        }
+    }
+    b
+}

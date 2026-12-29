@@ -18,11 +18,11 @@ pub fn main() -> u8 {
         }
         try {
             if !known || (args.len() > 0 && args[0].starts_with("--")) { fail mangaclean.lang.Problem.Usage }
-            let net = open_model(model ?? find_model())?
+            let models = mangaclean.engine.Models { find: open_model(model ?? beside(FIND))?, fill: open_fill(beside(FILL))? }
             if args.len() > 0 && args[0] == "clean" {
                 if args.len() < 2 { fail mangaclean.lang.Problem.Usage }
-                clean(net, args.slice(1, args.len()), lang.strings())?
-            } else if !mangaclean.app.open(net, args, lang) {
+                clean(models, args.slice(1, args.len()), lang.strings())?
+            } else if !mangaclean.app.open(models, args, lang) {
                 fail mangaclean.lang.Problem.NoWindow
             }
             0
@@ -30,19 +30,26 @@ pub fn main() -> u8 {
     }
 }
 
-priv const MODEL: str = "model/small.mtc"
+priv const FIND: str = "model/small.mtc"
+priv const FILL: str = "model/hayai.mtc"
 
-/// The model beside the program, or in the current folder.
-priv fn find_model() -> str needs { std.sys.Env, std.sys.Fs } {
+/// A model file beside the program, or in the current folder.
+priv fn beside(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let exe = if std.os.argv0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" }
-    let beside = std.path.join(std.path.parent(exe) ?? ".", MODEL)
-    let there = std.sys.Fs.exists(beside) catch { std.sys.IoError { .. } => false }
-    if there { beside } else { MODEL.clone() }
+    let path = std.path.join(std.path.parent(exe) ?? ".", name)
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if there { path } else { name.clone() }
 }
 
 priv fn open_model(path: str) -> mangaclean.engine.Network needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
     let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.ModelMissing(path.clone()) }
     mangaclean.engine.Network.read(b) catch { mangaclean.engine.BadModel { reason } => fail mangaclean.lang.Problem.ModelDamaged(reason) }
+}
+
+/// The app works without this model, only less neatly.
+priv fn open_fill(path: str) -> Option<mangaclean.engine.Network> needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+    let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if there { .Some(open_model(path)?) } else { .None }
 }
 
 /// Decodes any image type the `image` package supports.
@@ -54,16 +61,17 @@ pub fn decode(name: str, b: Vec<u8>) -> image.Image fails { mangaclean.lang.Prob
 }
 
 /// Cleans and saves without a window. A page that is no readable image is reported and kept as it is.
-priv fn clean(net: mangaclean.engine.Network, paths: Vec<str>, text: mangaclean.lang.Strings) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { mangaclean.lang.Problem } {
+priv fn clean(models: mangaclean.engine.Models, paths: Vec<str>, text: mangaclean.lang.Strings) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { mangaclean.lang.Problem } {
     let l = mangaclean.book.Library { pages: [], books: [] }
     for p in paths { l.add(p)? }
     let s = mangaclean.book.Saver.new()
+    let seen = mangaclean.engine.Patches.new()
     for i in 0..l.pages.len() {
         let name = l.pages[i].name
         let png: Option<Vec<u8>> = try {
             let page = decode(name, l.bytes(i)?)?
-            let mask = net.find_text(page)
-            if mask.contains(1) { .Some(encode(mangaclean.engine.erase(page, mask))?) } else { .None }
+            let mask = models.find.find_text(page)
+            if mask.contains(1) { .Some(encode(mangaclean.engine.erase(page, mask, models.fill, mut seen))?) } else { .None }
         } catch { p => { std.sys.Stdio.eprintln(text.problem(p)); .None } }
         s.put(l, i, png)?
         std.sys.Stdio.eprintln("${i + 1} / ${l.pages.len()}  ${name}")

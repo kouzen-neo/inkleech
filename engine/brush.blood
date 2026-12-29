@@ -46,16 +46,16 @@ priv fn line(mut m: Vec<u8>, w: u64, h: u64, a: (f32, f32), b: (f32, f32), r: f3
 }
 
 /// Erases `text` plus the hand-marked pixels, then puts the original back where the hand says so.
-pub fn erase_with(g: image.Image, text: Vec<u8>, strokes: Vec<Stroke>) -> image.Image
+pub fn erase_with(g: image.Image, text: Vec<u8>, strokes: Vec<Stroke>, fill: Option<Network>, mut seen: Patches) -> image.Image needs { std.tasks.Tasks }
     requires text.len() == g.w.to_u64() * g.h.to_u64() && g.pixels.len() == text.len() * 4
 {
-    if strokes.is_empty() { return erase(g, text) }
+    if strokes.is_empty() { return erase(g, text, fill, mut seen) }
     let hand = paint(strokes, g.w.to_u64(), g.h.to_u64())
     let all = text.clone()
     for p in 0..all.len() {
         if hand[p] == HAND_ERASE { all[p] = 1 } else if hand[p] == HAND_KEEP { all[p] = 0 }
     }
-    let r = erase(g, all)
+    let r = erase(g, all, fill, mut seen)
     for p in 0..all.len() {
         if hand[p] == HAND_KEEP { for c in 0..4u64 { r.pixels[p * 4 + c] = g.pixels[p * 4 + c] } }
     }

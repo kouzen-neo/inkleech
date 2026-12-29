@@ -523,12 +523,12 @@ priv fn put(mut sh: ui.Window, old: ui.ImageId, g: image.Image) -> ui.ImageId ne
 
 /// Opens the window, with the files, folders and books in `paths` when there are any. Returns false
 /// when the window can't be opened.
-pub fn open(net: mangaclean.engine.Network, paths: Vec<str>, lang: mangaclean.lang.Lang) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn open(models: mangaclean.engine.Models, paths: Vec<str>, lang: mangaclean.lang.Lang) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
     let opened = true
     scope {
-        let worker = fork { work(net, jobs, news) }
+        let worker = fork { work(models, jobs, news) }
         let dialog: Option<std.sys.IoChild> = .None
         let s = State { lang, text: lang.strings() }
         open_paths(mut s, paths.clone(), jobs)
