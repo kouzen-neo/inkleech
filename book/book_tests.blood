@@ -1,4 +1,4 @@
-namespace mangaclean.book
+namespace inkleech.book
 
 test "pages sort by number" {
     assert before("2.jpg", "10.jpg")

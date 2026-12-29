@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 /// One brush stroke in page pixels. `erase` marks text the network missed; otherwise the stroke
 /// brings the original page back.

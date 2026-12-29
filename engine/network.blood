@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 // A small inference engine for the TextSeg and Hayai models (the MTC1 format, see tools/mtc.py).
 // Tensors are NHWC. The channel count in memory is rounded up to a multiple of 8, so every

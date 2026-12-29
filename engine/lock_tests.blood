@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 test "a locked model opens with its license only" {
     let model: Vec<u8> = std.bytes.of_str("MTC1 weights")

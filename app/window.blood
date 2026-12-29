@@ -1,4 +1,4 @@
-namespace mangaclean.app
+namespace inkleech.app
 
 // The main screen: the page fills the window, with one thin toolbar on top, the page list on the
 // left, and a before/after line that can be dragged.
@@ -42,19 +42,19 @@ priv struct Sheet {
     original: ui.ImageId = ui.ImageId.none()
     cleaned: ui.ImageId = ui.ImageId.none()
     thumb: ui.ImageId = ui.ImageId.none()
-    problem: Option<mangaclean.lang.Problem> = .None
+    problem: Option<inkleech.lang.Problem> = .None
     /// The left part (0..1) that still shows the original page.
     line: f32 = 1.0
 }
 
-priv enum Note { None, Saving { done: u64, total: u64 }, Saved { place: str }, Trouble(mangaclean.lang.Problem) }
+priv enum Note { None, Saving { done: u64, total: u64 }, Saved { place: str }, Trouble(inkleech.lang.Problem) }
 
 /// Waits for the user to give up unsaved brush edits.
 priv enum Ask { Nothing, Open(Vec<str>), Close }
 
 priv struct State {
-    lang: mangaclean.lang.Lang
-    text: mangaclean.lang.Strings
+    lang: inkleech.lang.Lang
+    text: inkleech.lang.Strings
     sheets: Vec<Sheet> = []
     current: u64 = 0
     /// The first page in the list, unless `follow` is set and the current page would be out of sight.
@@ -124,7 +124,7 @@ priv fn brief(name: str) -> str {
 priv fn status(s: State) -> str {
     match s.note {
         .Saving { done, total } => return "${s.text.saving} ${done + 1} / ${total}"
-        .Saved { place } => return s.text.saved.replace("{}", brief(mangaclean.book.file_name(place)))
+        .Saved { place } => return s.text.saved.replace("{}", brief(inkleech.book.file_name(place)))
         .Trouble(p) => return s.text.problem(p)
         .None => {}
     }
@@ -183,7 +183,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
                     if s.menu == .Open {
                         ui.kit.menu(mut v, "open", [s.text.open_files.clone(), s.text.open_folder.clone()], .Dark, |i| Msg.Pick(i == 1))
                     } else {
-                        ui.kit.menu(mut v, "language", [l.strings().name.clone() for l in mangaclean.lang.ALL], .Dark, |i| Msg.Language(i))
+                        ui.kit.menu(mut v, "language", [l.strings().name.clone() for l in inkleech.lang.ALL], .Dark, |i| Msg.Language(i))
                     }
                 }
             }
@@ -433,7 +433,7 @@ priv fn update(mut s: State, m: Msg, jobs: std.sync.Channel<Job>) needs { std.sy
         .Pick(folder) => { s.menu = .Closed; if !s.picking { s.pick = .Some(folder) } }
         .Language(i) => {
             s.menu = .Closed
-            s.lang = mangaclean.lang.ALL[i]
+            s.lang = inkleech.lang.ALL[i]
             s.text = s.lang.strings()
             let _ = s.lang.remember()
         }
@@ -459,7 +459,7 @@ priv fn update(mut s: State, m: Msg, jobs: std.sync.Channel<Job>) needs { std.sy
         .Move(at) => { s.pointer = .Some(at); if !s.sheets.is_empty() { drag(mut s, at) } }
         .Up => {
             if s.drag is .Brush && !s.trail.is_empty() {
-                let stroke = mangaclean.engine.Stroke { erase: s.tool == .Erase, radius: s.brush / s.trail_scale, points: s.trail.clone() }
+                let stroke = inkleech.engine.Stroke { erase: s.tool == .Erase, radius: s.brush / s.trail_scale, points: s.trail.clone() }
                 let j = Job.Stroke { set: s.set, page: s.current, stroke: move stroke }
                 s.edits += 1
                 send(mut s, jobs, move j)
@@ -523,7 +523,7 @@ priv fn put(mut sh: ui.Window, old: ui.ImageId, g: image.Image) -> ui.ImageId ne
 
 /// Opens the window, with the files, folders and books in `paths` when there are any. Returns false
 /// when the window can't be opened.
-pub fn open(models: mangaclean.engine.Models, paths: Vec<str>, lang: mangaclean.lang.Lang) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+pub fn open(models: inkleech.engine.Models, paths: Vec<str>, lang: inkleech.lang.Lang) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
     let opened = true

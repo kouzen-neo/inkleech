@@ -1,4 +1,4 @@
-namespace mangaclean.app
+namespace inkleech.app
 
 /// Where the page lies on the desk: page pixel `p` is drawn at `x + p * scale`.
 @derive(Copy)

@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 test "large groups are split into parts that cover every pixel" {
     let w: u64 = 1000

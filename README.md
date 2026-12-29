@@ -2,7 +2,7 @@
 
 <img src="assets/logo.svg" alt="" width="112">
 
-# Manga Text Cleaner
+# Inkleech
 
 **Removes the text from manga and comic pages, on your own computer.**
 
@@ -14,8 +14,9 @@
 
 </div>
 
-A small native desktop app written in [Blood](https://github.com/anomalyco/blood). No account, no
-upload, no Python. The models run on the processor, so a fast graphics card is not needed.
+Inkleech drains the lettering from a page and leaves the art. It is a small native desktop app written
+in [Blood](https://github.com/anomalyco/blood). No account, no upload, no Python. The models run on the
+processor, so a fast graphics card is not needed.
 
 - **Opens images, folders and CBZ books** and cleans every page by itself.
 - **Compare** a page with the original by dragging a line across it.
@@ -32,9 +33,9 @@ upload, no Python. The models run on the processor, so a fast graphics card is n
 ## Use
 
 ```sh
-mangaclean                          # open a window
-mangaclean chapter-1.cbz            # open a book, a folder or images
-mangaclean clean chapter-1.cbz      # clean and save, no window
+inkleech                          # open a window
+inkleech chapter-1.cbz            # open a book, a folder or images
+inkleech clean chapter-1.cbz      # clean and save, no window
 ```
 
 | Key | Action |
@@ -56,9 +57,9 @@ v29. The processor needs AVX2, and the window needs Vulkan. If your Clang is not
 `BLOOD_CC=clang-19 blood build ...`.
 
 ```sh
-git clone https://github.com/kouzen-neo/manga-text-cleaner && cd manga-text-cleaner
-blood build --opt 3 mangaclean.main -o mangaclean
-./mangaclean
+git clone https://github.com/kouzen-neo/inkleech && cd inkleech
+blood build --opt 3 inkleech.main -o inkleech
+./inkleech
 ```
 
 The program needs the `model` folder and `MODEL-LICENSE.md` beside itself or in the current folder, so

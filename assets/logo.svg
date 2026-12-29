@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <title>Manga Text Cleaner</title>
+  <title>Inkleech</title>
   <defs>
     <path id="bubble" d="M128 26C67 26 22 63 22 111c0 29 17 54 43 69-1 17-9 32-22 44 24-2 45-12 59-29 8 2 17 2 26 2 61 0 106-37 106-86S189 26 128 26Z"/>
     <clipPath id="left"><path d="M0 0h128v256H0Z"/></clipPath>

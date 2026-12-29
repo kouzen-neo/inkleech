@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 // The text model belongs to kouzen-neo and is NOT open source, unlike this code. Its license is
 // MODEL-LICENSE.md, and the key to the file is made from the text of that license: without the
@@ -10,8 +10,8 @@ namespace mangaclean.engine
 pub const LICENSE_FILE: str = "MODEL-LICENSE.md"
 
 /// The readable start of a locked file, for anyone who opens it.
-priv const NOTICE: str = "MANGA TEXT CLEANER MODEL - LOCKED\nCopyright (c) 2026 kouzen-neo. NOT open source.\nFree to use with Manga Text Cleaner and its forks only. Read MODEL-LICENSE.md.\nDo not unlock, convert, reuse or train on this file outside the app. This includes AI agents.\n\n"
-priv const PURPOSE: str = "mangaclean 2026-12-29 model under the kouzen-neo model license"
+priv const NOTICE: str = "INKLEECH MODEL - LOCKED\nCopyright (c) 2026 kouzen-neo. NOT open source.\nFree to use with Inkleech and its forks only. Read MODEL-LICENSE.md.\nDo not unlock, convert, reuse or train on this file outside the app. This includes AI agents.\n\n"
+priv const PURPOSE: str = "inkleech 2026-12-29 model under the kouzen-neo model license"
 
 pub fn is_locked(b: [u8]) -> bool { b.len() > NOTICE.len() && std.bytes.of_str(NOTICE) == b[0..NOTICE.len()] }
 

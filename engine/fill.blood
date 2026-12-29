@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 /// The side of the square the fill model sees.
 pub const WINDOW: u64 = 512

@@ -1,4 +1,4 @@
-namespace mangaclean.lang
+namespace inkleech.lang
 
 pub fn en() -> Strings {
     Strings {
@@ -18,11 +18,11 @@ pub fn en() -> Strings {
         not_a_book: "Can't open this CBZ: {}"
         no_pages: "No images in {}"
         no_picker: "Install zenity or kdialog to choose files here"
-        title: "Manga Text Cleaner"
+        title: "Inkleech"
         cleaning: "Removing text"
         save: "Save"
         saved: "Saved to {}"
-        usage: "Usage:\n  mangaclean [--lang CODE] [--model FILE] [IMAGE | FOLDER | CBZ]...        open a window\n  mangaclean [--lang CODE] [--model FILE] clean IMAGE | FOLDER | CBZ ...   clean and save, no window"
+        usage: "Usage:\n  inkleech [--lang CODE] [--model FILE] [IMAGE | FOLDER | CBZ]...        open a window\n  inkleech [--lang CODE] [--model FILE] clean IMAGE | FOLDER | CBZ ...   clean and save, no window"
         cannot_read: "Can't read {}"
         not_an_image: "Not a supported image: {}"
         cannot_write: "Can't write {}"

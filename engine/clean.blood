@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 const SIDE: u64 = 1024
 const OVERLAP: u64 = 128

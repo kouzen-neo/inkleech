@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 /// Both networks: `find` marks the text, `fill` redraws what was behind it. Without `fill` the
 /// colors around a hole are spread into it.

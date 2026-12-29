@@ -1,4 +1,4 @@
-namespace mangaclean.engine
+namespace inkleech.engine
 
 priv fn dot(erase: bool, x: f32, y: f32) -> Stroke { Stroke { erase, radius: 6.0, points: [(x, y)] } }
 

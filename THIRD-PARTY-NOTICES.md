@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-The code of Manga Text Cleaner is under the GNU General Public License version 3 (see
+The code of Inkleech is under the GNU General Public License version 3 (see
 [LICENSE](LICENSE)). It uses the following works of others.
 
 ## Hayai Inpaint Nano: Apache License 2.0

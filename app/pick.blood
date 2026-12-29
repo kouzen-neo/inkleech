@@ -1,10 +1,10 @@
-namespace mangaclean.app
+namespace inkleech.app
 
 /// Asks for files or a folder with the system's own dialog, on the window's thread as macOS demands.
 /// Nothing is chosen when the user cancels. Returns `.None` where `ui.desktop` has no dialog (Linux).
-pub fn native(folder: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails { mangaclean.lang.Problem } {
-    let types = [t.clone() for t in mangaclean.book.IMAGE_TYPES]
-    for t in mangaclean.book.BOOK_TYPES { types.push(t.clone()) }
+pub fn native(folder: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails { inkleech.lang.Problem } {
+    let types = [t.clone() for t in inkleech.book.IMAGE_TYPES]
+    for t in inkleech.book.BOOK_TYPES { types.push(t.clone()) }
     let chosen = try {
         ui.desktop.open_files(ui.desktop.OpenFileOptions {
             can_choose_files: !folder, can_choose_directories: folder, allows_multiple: !folder
@@ -12,16 +12,16 @@ pub fn native(folder: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails 
         })?
     } catch {
         ui.desktop.Error.Unsupported => return .None
-        _ => fail mangaclean.lang.Problem.NoPicker
+        _ => fail inkleech.lang.Problem.NoPicker
     }
     .Some(chosen ?? [])
 }
 
 /// Linux: the dialog program of the desktop, kdialog on KDE and zenity elsewhere, whichever is
 /// installed. Look at it with `answer`.
-pub fn helper(folder: bool) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { mangaclean.lang.Problem } {
-    let types = [t.clone() for t in mangaclean.book.IMAGE_TYPES]
-    for t in mangaclean.book.BOOK_TYPES { types.push(t.clone()) }
+pub fn helper(folder: bool) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { inkleech.lang.Problem } {
+    let types = [t.clone() for t in inkleech.book.IMAGE_TYPES]
+    for t in inkleech.book.BOOK_TYPES { types.push(t.clone()) }
     let globs = std.text.join(["*.${t}" for t in types], " ")
     let kdialog: (str, Vec<str>) = ("kdialog", if folder { ["--getexistingdirectory", "."] } else { ["--multiple", "--separate-output", "--getopenfilename", ".", globs.clone()] })
     let zenity: (str, Vec<str>) = ("zenity", if folder { ["--file-selection", "--directory"] } else { ["--file-selection", "--multiple", "--separator=\n", "--file-filter=${globs}"] })
@@ -31,7 +31,7 @@ pub fn helper(folder: bool) -> std.sys.IoChild needs { std.sys.Process, std.sys.
         c.args = args.clone()
         return std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }) catch { std.sys.IoError { .. } => continue }
     }
-    fail mangaclean.lang.Problem.NoPicker
+    fail inkleech.lang.Problem.NoPicker
 }
 
 /// The chosen paths, or the dialog itself while it is still open.

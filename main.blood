@@ -1,15 +1,15 @@
-namespace mangaclean
+namespace inkleech
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.Host.Live } {
         let args = std.os.args()
-        let lang = mangaclean.lang.Lang.preferred()
+        let lang = inkleech.lang.Lang.preferred()
         let model: Option<str> = .None
         let known = true
         while args.len() >= 2 && (args[0] == "--lang" || args[0] == "--model") {
             if args[0] == "--model" {
                 model = .Some(args[1].clone())
-            } else if mangaclean.lang.Lang.from_code(args[1]) is .Some(l) {
+            } else if inkleech.lang.Lang.from_code(args[1]) is .Some(l) {
                 lang = l
             } else {
                 known = false
@@ -17,13 +17,13 @@ pub fn main() -> u8 {
             args = args.slice(2, args.len())
         }
         try {
-            if !known || (args.len() > 0 && args[0].starts_with("--")) { fail mangaclean.lang.Problem.Usage }
-            let models = mangaclean.engine.Models { find: open_model(model ?? beside(FIND))?, fill: open_fill(beside(FILL))? }
+            if !known || (args.len() > 0 && args[0].starts_with("--")) { fail inkleech.lang.Problem.Usage }
+            let models = inkleech.engine.Models { find: open_model(model ?? beside(FIND))?, fill: open_fill(beside(FILL))? }
             if args.len() > 0 && args[0] == "clean" {
-                if args.len() < 2 { fail mangaclean.lang.Problem.Usage }
+                if args.len() < 2 { fail inkleech.lang.Problem.Usage }
                 clean(models, args.slice(1, args.len()), lang.strings())?
-            } else if !mangaclean.app.open(models, args, lang) {
-                fail mangaclean.lang.Problem.NoWindow
+            } else if !inkleech.app.open(models, args, lang) {
+                fail inkleech.lang.Problem.NoWindow
             }
             0
         } catch { p => { std.sys.Stdio.eprintln(lang.strings().problem(p)); 1 } }
@@ -41,42 +41,42 @@ priv fn beside(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
     if there { path } else { name.clone() }
 }
 
-priv fn open_model(path: str) -> mangaclean.engine.Network needs { std.sys.Env, std.sys.Fs } fails { mangaclean.lang.Problem } {
-    let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.ModelMissing(path.clone()) }
-    if mangaclean.engine.is_locked(b) {
+priv fn open_model(path: str) -> inkleech.engine.Network needs { std.sys.Env, std.sys.Fs } fails { inkleech.lang.Problem } {
+    let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.ModelMissing(path.clone()) }
+    if inkleech.engine.is_locked(b) {
         // The key is the text of the model's license, so the license must be there. See engine/lock.blood.
-        let license = std.sys.Fs.read(beside(mangaclean.engine.LICENSE_FILE)) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.ModelLicense }
-        b = mangaclean.engine.open_kouzen_neo_licensed_model(b, license) ?? fail mangaclean.lang.Problem.ModelLicense
+        let license = std.sys.Fs.read(beside(inkleech.engine.LICENSE_FILE)) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.ModelLicense }
+        b = inkleech.engine.open_kouzen_neo_licensed_model(b, license) ?? fail inkleech.lang.Problem.ModelLicense
     }
-    mangaclean.engine.Network.read(b) catch { mangaclean.engine.BadModel { reason } => fail mangaclean.lang.Problem.ModelDamaged(reason) }
+    inkleech.engine.Network.read(b) catch { inkleech.engine.BadModel { reason } => fail inkleech.lang.Problem.ModelDamaged(reason) }
 }
 
 /// The app works without this model, only less neatly.
-priv fn open_fill(path: str) -> Option<mangaclean.engine.Network> needs { std.sys.Env, std.sys.Fs } fails { mangaclean.lang.Problem } {
+priv fn open_fill(path: str) -> Option<inkleech.engine.Network> needs { std.sys.Env, std.sys.Fs } fails { inkleech.lang.Problem } {
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
     if there { .Some(open_model(path)?) } else { .None }
 }
 
 /// Decodes any image type the `image` package supports.
-pub fn decode(name: str, b: Vec<u8>) -> image.Image fails { mangaclean.lang.Problem } {
+pub fn decode(name: str, b: Vec<u8>) -> image.Image fails { inkleech.lang.Problem } {
     image.decode(b, image.Caps.default()) catch {
-        image.Error.PixelLimit { .. } => fail mangaclean.lang.Problem.TooLarge
-        _ => fail mangaclean.lang.Problem.NotAnImage(name.clone())
+        image.Error.PixelLimit { .. } => fail inkleech.lang.Problem.TooLarge
+        _ => fail inkleech.lang.Problem.NotAnImage(name.clone())
     }
 }
 
 /// Cleans and saves without a window. A page that is no readable image is reported and kept as it is.
-priv fn clean(models: mangaclean.engine.Models, paths: Vec<str>, text: mangaclean.lang.Strings) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { mangaclean.lang.Problem } {
-    let l = mangaclean.book.Library { pages: [], books: [] }
+priv fn clean(models: inkleech.engine.Models, paths: Vec<str>, text: inkleech.lang.Strings) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { inkleech.lang.Problem } {
+    let l = inkleech.book.Library { pages: [], books: [] }
     for p in paths { l.add(p)? }
-    let s = mangaclean.book.Saver.new()
-    let seen = mangaclean.engine.Patches.new()
+    let s = inkleech.book.Saver.new()
+    let seen = inkleech.engine.Patches.new()
     for i in 0..l.pages.len() {
         let name = l.pages[i].name
         let png: Option<Vec<u8>> = try {
             let page = decode(name, l.bytes(i)?)?
             let mask = models.find.find_text(page)
-            if mask.contains(1) { .Some(encode(mangaclean.engine.erase(page, mask, models.fill, mut seen))?) } else { .None }
+            if mask.contains(1) { .Some(encode(inkleech.engine.erase(page, mask, models.fill, mut seen))?) } else { .None }
         } catch { p => { std.sys.Stdio.eprintln(text.problem(p)); .None } }
         s.put(l, i, png)?
         std.sys.Stdio.eprintln("${i + 1} / ${l.pages.len()}  ${name}")
@@ -84,6 +84,6 @@ priv fn clean(models: mangaclean.engine.Models, paths: Vec<str>, text: mangaclea
     std.sys.Stdio.eprintln(text.saved.replace("{}", s.place))
 }
 
-pub fn encode(g: image.Image) -> Vec<u8> fails { mangaclean.lang.Problem } {
-    image.png_encode(g) catch { _ => fail mangaclean.lang.Problem.TooLarge }
+pub fn encode(g: image.Image) -> Vec<u8> fails { inkleech.lang.Problem } {
+    image.png_encode(g) catch { _ => fail inkleech.lang.Problem.TooLarge }
 }

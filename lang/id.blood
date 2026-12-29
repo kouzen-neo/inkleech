@@ -1,4 +1,4 @@
-namespace mangaclean.lang
+namespace inkleech.lang
 
 pub fn id() -> Strings {
     Strings {
@@ -18,11 +18,11 @@ pub fn id() -> Strings {
         not_a_book: "CBZ ini tidak bisa dibuka: {}"
         no_pages: "Tidak ada gambar di {}"
         no_picker: "Pasang zenity atau kdialog untuk memilih berkas di sini"
-        title: "Pembersih Teks Manga"
+        title: "Inkleech"
         cleaning: "Menghapus teks"
         save: "Simpan"
         saved: "Tersimpan di {}"
-        usage: "Pakai:\n  mangaclean [--lang KODE] [--model BERKAS] [GAMBAR | FOLDER | CBZ]...       buka jendela\n  mangaclean [--lang KODE] [--model BERKAS] clean GAMBAR | FOLDER | CBZ ...  bersihkan dan simpan, tanpa jendela"
+        usage: "Pakai:\n  inkleech [--lang KODE] [--model BERKAS] [GAMBAR | FOLDER | CBZ]...       buka jendela\n  inkleech [--lang KODE] [--model BERKAS] clean GAMBAR | FOLDER | CBZ ...  bersihkan dan simpan, tanpa jendela"
         cannot_read: "Tidak bisa membaca {}"
         not_an_image: "Bukan gambar yang didukung: {}"
         cannot_write: "Tidak bisa menulis {}"

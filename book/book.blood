@@ -1,4 +1,4 @@
-namespace mangaclean.book
+namespace inkleech.book
 
 /// Pages to clean: image files, folders of images and CBZ books, in reading order.
 pub struct Library {
@@ -91,30 +91,30 @@ priv fn sort_names(mut names: Vec<(str, u64)>) {
 }
 
 /// Adds a file, a folder or a book. A folder is not searched below its first level.
-pub fn Library.add(mut l: Library, path: str) needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+pub fn Library.add(mut l: Library, path: str) needs { std.sys.Fs } fails { inkleech.lang.Problem } {
     let entries = try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => return l.add_file(path)? }
     let names: Vec<(str, u64)> = []
     for e in entries {
         if !e.hidden && (has_type(e.name, IMAGE_TYPES) || has_type(e.name, BOOK_TYPES)) { names.push((e.name.clone(), 0)) }
     }
-    if names.is_empty() { fail mangaclean.lang.Problem.NoPages(path.clone()) }
+    if names.is_empty() { fail inkleech.lang.Problem.NoPages(path.clone()) }
     sort_names(mut names)
     for n in names { l.add_file(std.path.join(path, n.0))? }
 }
 
-priv fn Library.add_file(mut l: Library, path: str) needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+priv fn Library.add_file(mut l: Library, path: str) needs { std.sys.Fs } fails { inkleech.lang.Problem } {
     if !has_type(path, BOOK_TYPES) {
         let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
-        if !there { fail mangaclean.lang.Problem.CannotRead(path.clone()) }
+        if !there { fail inkleech.lang.Problem.CannotRead(path.clone()) }
         l.pages.push(Page { name: file_name(path), source: .File { path: path.clone() } })
         return
     }
-    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.CannotRead(path.clone()) }
-    let archive = zip.Archive.from_bytes_with(raw, limits()) catch { _ => fail mangaclean.lang.Problem.NotABook(path.clone()) }
+    let raw = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotRead(path.clone()) }
+    let archive = zip.Archive.from_bytes_with(raw, limits()) catch { _ => fail inkleech.lang.Problem.NotABook(path.clone()) }
     let names: Vec<(str, u64)> = []
     let es = archive.entries()
     for i in 0..es.len() { if is_page(es[i].path) { names.push((es[i].path.clone(), i)) } }
-    if names.is_empty() { fail mangaclean.lang.Problem.NoPages(path.clone()) }
+    if names.is_empty() { fail inkleech.lang.Problem.NoPages(path.clone()) }
     sort_names(mut names)
     let book = l.books.len()
     l.books.push(Book { path: path.clone(), archive: move archive })
@@ -127,10 +127,10 @@ priv fn is_page(name: str) -> bool {
 }
 
 /// The untouched bytes of page `i`.
-pub fn Library.bytes(l: Library, i: u64) -> Vec<u8> needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+pub fn Library.bytes(l: Library, i: u64) -> Vec<u8> needs { std.sys.Fs } fails { inkleech.lang.Problem } {
     match l.pages[i].source {
-        .File { path } => std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.CannotRead(path.clone()) }
-        .Entry { book, index } => l.books[book].archive.bytes_at(index, limits()) catch { _ => fail mangaclean.lang.Problem.NotABook(l.books[book].path.clone()) }
+        .File { path } => std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotRead(path.clone()) }
+        .Entry { book, index } => l.books[book].archive.bytes_at(index, limits()) catch { _ => fail inkleech.lang.Problem.NotABook(l.books[book].path.clone()) }
     }
 }
 
@@ -147,15 +147,15 @@ pub fn Saver.new() -> Saver { Saver {} }
 
 /// Saves page `i`. `png` is the cleaned page, or none when nothing on it changed; its original
 /// bytes are kept then. Call once per page, in order.
-pub fn Saver.put(mut s: Saver, l: Library, i: u64, png: Option<Vec<u8>>) needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+pub fn Saver.put(mut s: Saver, l: Library, i: u64, png: Option<Vec<u8>>) needs { std.sys.Fs } fails { inkleech.lang.Problem } {
     let changed = png.is_some()
     let data = if png is .Some(b) { b.clone() } else { l.bytes(i)? }
     match l.pages[i].source {
         .File { path } => {
             let dir = std.path.join(std.path.parent(path) ?? ".", "cleaned")
-            std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.CannotWrite(dir.clone()) }
+            std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotWrite(dir.clone()) }
             let to = s.free_name(std.path.join(dir, file_name(path)), changed)
-            std.sys.Fs.write_atomic(to, data) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.CannotWrite(to.clone()) }
+            std.sys.Fs.write_atomic(to, data) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotWrite(to.clone()) }
             s.place = move dir
         }
         .Entry { book, index } => {
@@ -165,22 +165,22 @@ pub fn Saver.put(mut s: Saver, l: Library, i: u64, png: Option<Vec<u8>>) needs {
             if first { s.out = .Some(zip.Archive.new()); s.used = [] }
             let to = s.free_name(b.archive.entries()[index].path, changed)
             let out = s.out.take() ?? zip.Archive.new()
-            out.put(to, data, .Stored) catch { _ => fail mangaclean.lang.Problem.CannotWrite(cleaned_book(b.path)) }
+            out.put(to, data, .Stored) catch { _ => fail inkleech.lang.Problem.CannotWrite(cleaned_book(b.path)) }
             if last { s.finish(b, mut out)? } else { s.out = .Some(move out) }
         }
     }
 }
 
 /// Copies what is not a page, such as `ComicInfo.xml`, and writes the book.
-priv fn Saver.finish(mut s: Saver, b: Book, mut out: zip.Archive) needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+priv fn Saver.finish(mut s: Saver, b: Book, mut out: zip.Archive) needs { std.sys.Fs } fails { inkleech.lang.Problem } {
     let to = cleaned_book(b.path)
     let es = b.archive.entries()
     for i in 0..es.len() {
         if is_page(es[i].path) || es[i].path.ends_with("/") { continue }
-        let data = b.archive.bytes_at(i, limits()) catch { _ => fail mangaclean.lang.Problem.NotABook(b.path.clone()) }
-        out.put(es[i].path, data, .Deflated) catch { _ => fail mangaclean.lang.Problem.CannotWrite(to.clone()) }
+        let data = b.archive.bytes_at(i, limits()) catch { _ => fail inkleech.lang.Problem.NotABook(b.path.clone()) }
+        out.put(es[i].path, data, .Deflated) catch { _ => fail inkleech.lang.Problem.CannotWrite(to.clone()) }
     }
-    std.sys.Fs.write_atomic(to, zip.Archive.to_bytes(out)) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.CannotWrite(to.clone()) }
+    std.sys.Fs.write_atomic(to, zip.Archive.to_bytes(out)) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotWrite(to.clone()) }
     s.place = move to
 }
 

@@ -1,4 +1,4 @@
-namespace mangaclean.lang
+namespace inkleech.lang
 
 test "locale codes pick a language" {
     assert Lang.from_code("id_ID.UTF-8") == .Some(.Id)

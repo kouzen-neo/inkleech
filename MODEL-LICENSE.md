@@ -4,13 +4,13 @@ Version 1.1 (draft)
 
 Copyright (c) 2026 kouzen-neo. All rights reserved except as granted below.
 
-This license covers the trained weights of the Manga Text Cleaner text segmentation model in any
+This license covers the trained weights of the Inkleech text segmentation model in any
 format, including `model/small.mtc.locked` ("the Model"). It does not cover the source code of the
 program, which is under the GNU General Public License version 3 (see `LICENSE`), or
 `model/hayai.mtc`, which is under the Apache License 2.0 (see `LICENSE-HAYAI.txt`). The Model is a
 separate data file. It is not open source.
 
-"The Program" is Manga Text Cleaner and any fork or changed version of it that still removes text
+"The Program" is Inkleech and any fork or changed version of it that still removes text
 from pages.
 
 ## 1. What you may do
