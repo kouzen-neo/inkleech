@@ -8,9 +8,13 @@
 
 [Use](#use) · [Build](#build) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [License](#license)
 
-<img src="assets/screenshot.png" alt="A comic page in the app. Left of a red line the page has its text, right of it the text is gone." width="820">
+<img src="assets/screenshot.png" alt="A manga page in the app. Left of a red line the page has its text, right of it the text is gone." width="820">
 
-<sub>Page from <a href="https://www.peppercarrot.com">Pepper&amp;Carrot</a> by David Revoy, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, text removed on the right.</sub>
+| Before | After |
+|:---:|:---:|
+| <img src="assets/before.jpg" alt="The manga page with its text." width="400"> | <img src="assets/after.jpg" alt="The same page after Inkleech, with empty speech bubbles." width="400"> |
+
+<sub>Page from a Super Sonico manga, © its rights holders. The result is straight from the app, without the brushes.</sub>
 
 </div>
 

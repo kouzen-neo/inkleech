@@ -28,10 +28,8 @@ The window is drawn with this library. It is not in this repository, but builds 
 - By the gfx-rs developers
 - Source: <https://github.com/gfx-rs/wgpu-native>
 
-## Pepper&Carrot: Creative Commons Attribution 4.0
+## Manga page in the README
 
-`assets/screenshot.png` shows pages of this web comic. The text was removed from parts of them.
-
-- By David Revoy
-- License: <https://creativecommons.org/licenses/by/4.0/>
-- Source: <https://www.peppercarrot.com>
+`assets/screenshot.png`, `assets/before.jpg` and `assets/after.jpg` show a page from a Super Sonico manga,
+with its text removed in part or in full. The page belongs to its rights holders and is not covered by
+the licenses of this repository.
