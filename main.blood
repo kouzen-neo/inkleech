@@ -37,7 +37,7 @@ priv const FILL: str = "model/hayai.mtc"
 /// A model file beside the program, or in the current folder.
 priv fn beside(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let exe = if std.os.argv0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" }
-    let path = std.path.join(std.path.parent(exe) ?? ".", name)
+    let path = inkleech.book.beside(exe, name)
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
     if there { path } else { name.clone() }
 }

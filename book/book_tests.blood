@@ -17,6 +17,15 @@ test "names of cleaned pages do not collide" {
     assert cleaned_book("/m/One 1.5.cbz") == "/m/One 1.5-cleaned.cbz"
 }
 
+test "a file is found beside another, also on Windows" {
+    assert beside_in(.Posix, "/m/a.jpg", "cleaned") == "/m/cleaned"
+    assert beside_in(.Posix, "/a.jpg", "cleaned") == "/cleaned"
+    assert beside_in(.Posix, "a.jpg", "cleaned") == "cleaned"
+    assert beside_in(.Windows, "D:\\m\\a.jpg", "cleaned") == "D:\\m\\cleaned"
+    assert beside_in(.Windows, "D:\\m/a.jpg", "cleaned") == "D:\\m\\cleaned"
+    assert beside_in(.Windows, "a.jpg", "cleaned") == "cleaned"
+}
+
 test "a book keeps its order, untouched pages and other files" {
     provide { std.sys.MemFs } {
         let a = zip.Archive.new()

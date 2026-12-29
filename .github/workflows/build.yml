@@ -80,10 +80,10 @@ jobs:
           $try = New-Item -ItemType Directory "$env:RUNNER_TEMP\try"
           Copy-Item assets\before.jpg $try
           $exe = Resolve-Path dist\Inkleech\inkleech.exe
-          $p = Start-Process $exe 'clean', "$try\before.jpg" -Wait -PassThru -RedirectStandardError "$try\log.txt"
+          $p = Start-Process $exe 'clean', "$try\before.jpg" -WorkingDirectory C:\ -Wait -PassThru -RedirectStandardError "$try\log.txt"
           Get-Content "$try\log.txt"
           if ($p.ExitCode -ne 0 -or -not (Test-Path "$try\cleaned\before.png")) { throw 'Cleaning failed' }
-          $p = Start-Process $exe "$try\before.jpg" -PassThru
+          $p = Start-Process $exe "$try\before.jpg" -WorkingDirectory C:\ -PassThru
           Start-Sleep 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

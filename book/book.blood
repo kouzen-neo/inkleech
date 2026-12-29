@@ -38,6 +38,13 @@ pub fn file_name(p: str) -> str {
     p[at..p.len()].clone()
 }
 
+/// `name` in the folder that holds the file `path`. (`std.path.join` and `parent` only know `/`.)
+pub fn beside(path: str, name: str) -> str { beside_in(std.path.host_flavor(), path, name) }
+
+priv fn beside_in(system: std.path.PathFlavor, path: str, name: str) -> str {
+    std.path.join_in(system, std.path.parent_view_in(system, path) ?? "", name)
+}
+
 /// The place of the dot before the file type, or the end of the name.
 priv fn dot(name: str) -> u64 {
     let at = name.len()
@@ -99,7 +106,7 @@ pub fn Library.add(mut l: Library, path: str) needs { std.sys.Fs } fails { inkle
     }
     if names.is_empty() { fail inkleech.lang.Problem.NoPages(path.clone()) }
     sort_names(mut names)
-    for n in names { l.add_file(std.path.join(path, n.0))? }
+    for n in names { l.add_file(std.path.join_in(std.path.host_flavor(), path, n.0))? }
 }
 
 priv fn Library.add_file(mut l: Library, path: str) needs { std.sys.Fs } fails { inkleech.lang.Problem } {
@@ -152,9 +159,9 @@ pub fn Saver.put(mut s: Saver, l: Library, i: u64, png: Option<Vec<u8>>) needs {
     let data = if png is .Some(b) { b.clone() } else { l.bytes(i)? }
     match l.pages[i].source {
         .File { path } => {
-            let dir = std.path.join(std.path.parent(path) ?? ".", "cleaned")
+            let dir = beside(path, "cleaned")
             std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotWrite(dir.clone()) }
-            let to = s.free_name(std.path.join(dir, file_name(path)), changed)
+            let to = s.free_name(std.path.join_in(std.path.host_flavor(), dir, file_name(path)), changed)
             std.sys.Fs.write_atomic(to, data) catch { std.sys.IoError { .. } => fail inkleech.lang.Problem.CannotWrite(to.clone()) }
             s.place = move dir
         }

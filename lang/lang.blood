@@ -81,7 +81,7 @@ pub fn Lang.preferred() -> Lang needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("INKLEECH_LANG") is .Some(v) && Lang.from_code(v) is .Some(l) { return l }
     if settings_dir() is .Some(dir) {
         // No readable setting means that no language was chosen yet.
-        if (try std.sys.Fs.read_text(std.path.join(dir, "language"))).ok() is .Some(code) && Lang.from_code(code) is .Some(l) { return l }
+        if (try std.sys.Fs.read_text(std.path.join_in(std.path.host_flavor(), dir, "language"))).ok() is .Some(code) && Lang.from_code(code) is .Some(l) { return l }
     }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if std.sys.Env.var(name) is .Some(v) && !v.is_empty() { return Lang.from_code(v) ?? .En }
@@ -94,16 +94,16 @@ pub fn Lang.remember(l: Lang) -> bool needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = settings_dir() else { return false }
     try {
         std.sys.Fs.make_dir_all(dir)?
-        std.sys.write_text(std.path.join(dir, "language"), l.strings().code)?
+        std.sys.write_text(std.path.join_in(std.path.host_flavor(), dir, "language"), l.strings().code)?
         true
     } catch { std.sys.IoError { .. } => false }
 }
 
 priv fn settings_dir() -> Option<str> needs { std.sys.Env } {
     for name in ["XDG_CONFIG_HOME", "APPDATA"] {
-        if std.sys.Env.var_non_empty(name) is .Some(v) { return .Some(std.path.join(v, "inkleech")) }
+        if std.sys.Env.var_non_empty(name) is .Some(v) { return .Some(std.path.join_in(std.path.host_flavor(), v, "inkleech")) }
     }
-    if std.sys.Env.var_non_empty("HOME") is .Some(v) { return .Some(std.path.join(v, ".config/inkleech")) }
+    if std.sys.Env.var_non_empty("HOME") is .Some(v) { return .Some(std.path.join_in(std.path.host_flavor(), v, ".config/inkleech")) }
     .None
 }
 
