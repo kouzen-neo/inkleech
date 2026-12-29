@@ -1,0 +1,31 @@
+namespace mangaclean.engine
+
+priv fn dot(erase: bool, x: f32, y: f32) -> Stroke { Stroke { erase, radius: 6.0, points: [(x, y)] } }
+
+test "a stroke erases a mark the network missed" {
+    let g = image.Image { w: 60, h: 40, pixels: Vec.filled(9600, 240) }
+    for y in 18..22 { for x in 28..32 { for c in 0..3u64 { g.pixels[(y * 60 + x) * 4 + c] = 0 } } }
+    let r = erase_with(g, Vec.filled(2400, 0), [dot(true, 30.0, 20.0)])
+    for v in r.pixels { assert v == 240 }
+}
+
+test "a restore stroke brings the original pixels back, and the last stroke wins" {
+    let g = image.Image { w: 60, h: 40, pixels: Vec.filled(9600, 240) }
+    for y in 18..22 { for x in 28..32 { for c in 0..3u64 { g.pixels[(y * 60 + x) * 4 + c] = 0 } } }
+    let text: Vec<u8> = Vec.filled(2400, 0)
+    for y in 18..22 { for x in 28..32 { text[y * 60 + x] = 1 } }
+    assert erase_with(g, text, [dot(false, 30.0, 20.0)]).pixels == g.pixels
+    assert erase_with(g, text, [dot(false, 30.0, 20.0), dot(true, 30.0, 20.0)]).pixels[(20 * 60 + 30) * 4] == 240
+}
+
+test "a stroke leaves no gap between distant points and may leave the page" {
+    let m = paint([Stroke { erase: true, radius: 2.0, points: [(-20.0, 10.0), (80.0, 10.0)] }], 60, 20)
+    for x in 0..60 { assert m[10 * 60 + x] == HAND_ERASE }
+    assert m[0] == HAND_NONE
+}
+
+test "a packed mask unpacks to itself" {
+    let m: Vec<u8> = Vec.filled(21, 0)
+    for i in 0..21 { if i % 3 == 0 { m[i] = 1 } }
+    assert unpack(pack(m), 21) == m
+}

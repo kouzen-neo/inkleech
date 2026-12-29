@@ -1,0 +1,215 @@
+namespace mangaclean.app
+
+/// What the window asks of the worker. `set` counts opened libraries, so a request about pages that
+/// were replaced meanwhile is dropped.
+pub enum Job {
+    Open(Vec<str>)
+    /// The page on screen; `detail` asks for its full size.
+    Show { set: u64, page: u64, detail: bool }
+    Stroke { set: u64, page: u64, stroke: mangaclean.engine.Stroke }
+    Undo { set: u64, page: u64 }
+    Save
+    Stop
+}
+
+/// What the worker tells the window. Page numbers belong to the last `Opened`.
+pub enum News {
+    Opened { names: Vec<str> }
+    Thumb { page: u64, w: u32, h: u32, thumb: image.Image }
+    Original { page: u64, screen: image.Image }
+    Cleaned { page: u64, screen: image.Image }
+    /// The page is far from the one on screen, so its images can go.
+    Far { page: u64 }
+    Failed { page: u64, problem: mangaclean.lang.Problem }
+    Saving { done: u64, total: u64 }
+    Saved { place: str }
+    Trouble(mangaclean.lang.Problem)
+    /// Nothing left to do after `jobs` jobs.
+    Idle { jobs: u64 }
+}
+
+/// Height of the images sent to the screen. The GPU does not smooth large reductions.
+priv const SCREEN: u32 = 1200
+/// The largest side of an image every GPU takes.
+priv const FULL: u32 = 8192
+priv const THUMB_HEIGHT: u32 = 168
+
+/// What the worker knows about a page. Only the packed text mask and the strokes stay in memory;
+/// images are decoded again when needed.
+priv struct Item {
+    mask: Option<Vec<u8>> = .None
+    strokes: Vec<mangaclean.engine.Stroke> = []
+    has_text: bool = false
+    has_thumb: bool = false
+    failed: bool = false
+    /// Heights of the original and cleaned images on the screen; 0 when absent.
+    original: u32 = 0
+    cleaned: u32 = 0
+}
+
+/// The page decoded last, kept for the next brush stroke.
+priv struct Hot { page: u64, image: image.Image }
+
+priv struct Worker {
+    library: mangaclean.book.Library
+    items: Vec<Item>
+    hot: Option<Hot> = .None
+    set: u64 = 0
+    page: u64 = 0
+    detail: bool = false
+    saver: Option<mangaclean.book.Saver> = .None
+    /// The next page to save.
+    save_at: u64 = 0
+}
+
+priv fn tell(news: std.sync.Channel<News>, move n: News) { let _ = news.send(move n) }
+
+/// Runs until `Stop`: one short piece of work at a time, the page on screen first, so a new job
+/// never waits long.
+pub fn work(net: mangaclean.engine.Network, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let w = Worker { library: mangaclean.book.Library { pages: [], books: [] }, items: [] }
+    let taken: u64 = 0
+    let idle = true
+    loop {
+        let job: Option<Job> = if idle { (try jobs.recv()).ok() } else { jobs.try_recv().ok() }
+        if job is .Some(j) {
+            taken += 1
+            if j is .Stop { return }
+            w.take(move j, news)
+            idle = false
+        } else if idle {
+            return
+        } else if !w.step(net, news) {
+            idle = true
+            tell(news, .Idle { jobs: taken })
+        }
+    }
+}
+
+priv fn Worker.take(mut w: Worker, move j: Job, news: std.sync.Channel<News>) needs { std.sys.Fs } {
+    match move j {
+        .Open(paths) => w.open(paths, news)
+        .Show { set, page, detail } => if set == w.set && page < w.items.len() { w.page = page; w.detail = detail }
+        .Stroke { set, page, stroke } => if set == w.set && page < w.items.len() {
+            w.items[page].strokes.push(move stroke)
+            w.items[page].cleaned = 0
+        }
+        .Undo { set, page } => if set == w.set && page < w.items.len() && !w.items[page].strokes.is_empty() {
+            w.items[page].strokes.truncate(w.items[page].strokes.len() - 1)
+            w.items[page].cleaned = 0
+        }
+        .Save => if w.saver.is_none() && !w.items.is_empty() { w.saver = .Some(mangaclean.book.Saver.new()); w.save_at = 0 }
+        .Stop => {}
+    }
+}
+
+/// Replaces the library. When nothing can be opened, the old one stays.
+priv fn Worker.open(mut w: Worker, paths: Vec<str>, news: std.sync.Channel<News>) needs { std.sys.Fs } {
+    let l = mangaclean.book.Library { pages: [], books: [] }
+    let trouble: Option<mangaclean.lang.Problem> = .None
+    for p in paths { try { l.add(p)? } catch { e => trouble = .Some(e) } }
+    if !l.pages.is_empty() {
+        w.items = [Item {} for _ in l.pages]
+        tell(news, .Opened { names: [p.name.clone() for p in l.pages] })
+        w.library = move l
+        w.hot = .None
+        w.saver = .None
+        w.set += 1
+        w.page = 0
+        w.detail = false
+    }
+    if trouble is .Some(e) { tell(news, .Trouble(e)) }
+}
+
+/// The height page `i` needs on the screen now: the page shown and its neighbors are ready.
+priv fn Worker.wanted(w: Worker, i: u64) -> u32 {
+    if i == w.page { return if w.detail { FULL } else { SCREEN } }
+    if i + 1 == w.page || i == w.page + 1 { SCREEN } else { 0 }
+}
+
+priv fn Worker.step(mut w: Worker, net: mangaclean.engine.Network, news: std.sync.Channel<News>) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    for i in 0..w.items.len() {
+        if w.items[i].original > 0 && w.wanted(i) == 0 {
+            w.items[i].original = 0
+            w.items[i].cleaned = 0
+            tell(news, .Far { page: i })
+        }
+    }
+    let near = [w.page, w.page + 1, if w.page > 0 { w.page - 1 } else { w.page }]
+    for i in near {
+        if i < w.items.len() && !w.items[i].failed && (w.items[i].original < w.wanted(i) || w.items[i].cleaned < w.wanted(i)) {
+            w.prepare(net, i, news)
+            return true
+        }
+    }
+    if w.saver.is_some() { w.save(net, news); return true }
+    for i in 0..w.items.len() {
+        if !w.items[i].failed && w.items[i].mask.is_none() { w.prepare(net, i, news); return true }
+    }
+    false
+}
+
+priv fn Worker.prepare(mut w: Worker, net: mangaclean.engine.Network, i: u64, news: std.sync.Channel<News>) needs { std.sys.Fs, std.tasks.Tasks } {
+    try {
+        let g = w.decoded(i)?
+        let want = w.wanted(i)
+        if !w.items[i].has_thumb {
+            tell(news, .Thumb { page: i, w: g.w, h: g.h, thumb: shrink(g, THUMB_HEIGHT)? })
+            w.items[i].has_thumb = true
+        }
+        if w.items[i].original < want {
+            tell(news, .Original { page: i, screen: shrink(g, want)? })
+            w.items[i].original = want
+        }
+        w.find(net, i, g)
+        if w.items[i].cleaned < want {
+            tell(news, .Cleaned { page: i, screen: shrink(w.erased(i, g), want)? })
+            w.items[i].cleaned = want
+        }
+        w.hot = .Some(Hot { page: i, image: move g })
+    } catch {
+        problem => { w.items[i].failed = true; tell(news, .Failed { page: i, problem }) }
+    }
+}
+
+priv fn Worker.decoded(mut w: Worker, i: u64) -> image.Image needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+    if w.hot.take() is .Some(h) && h.page == i { return h.image }
+    mangaclean.decode(w.library.pages[i].name, w.library.bytes(i)?)?
+}
+
+priv fn Worker.find(mut w: Worker, net: mangaclean.engine.Network, i: u64, g: image.Image) needs { std.tasks.Tasks } {
+    if w.items[i].mask.is_some() { return }
+    let m = net.find_text(g)
+    w.items[i].has_text = m.contains(1)
+    w.items[i].mask = .Some(mangaclean.engine.pack(m))
+}
+
+priv fn Worker.erased(w: Worker, i: u64, g: image.Image) -> image.Image {
+    let mask = mangaclean.engine.unpack(w.items[i].mask ?? [], g.w.to_u64() * g.h.to_u64())
+    mangaclean.engine.erase_with(g, mask, w.items[i].strokes)
+}
+
+/// Saves the next page. One that could not be read is kept as it was.
+priv fn Worker.save(mut w: Worker, net: mangaclean.engine.Network, news: std.sync.Channel<News>) needs { std.sys.Fs, std.tasks.Tasks } {
+    let i = w.save_at
+    let s = w.saver.take() ?? mangaclean.book.Saver.new()
+    tell(news, .Saving { done: i, total: w.items.len() })
+    try {
+        let png: Option<Vec<u8>> = .None
+        if !w.items[i].failed && w.items[i].mask.is_none() { w.prepare(net, i, news) }
+        if !w.items[i].failed && (w.items[i].has_text || !w.items[i].strokes.is_empty()) {
+            let g = w.decoded(i)?
+            png = .Some(mangaclean.encode(w.erased(i, g))?)
+        }
+        s.put(w.library, i, png)?
+        w.save_at += 1
+        if w.save_at == w.items.len() { tell(news, .Saved { place: s.place.clone() }) } else { w.saver = .Some(move s) }
+    } catch { p => tell(news, .Trouble(p)) }
+}
+
+priv fn shrink(g: image.Image, height: u32) -> image.Image fails { mangaclean.lang.Problem } {
+    if g.h <= height && g.w <= FULL { return g.clone() }
+    let h = std.num.min(height, std.num.max((g.h.to_u64() * FULL.to_u64() / g.w.to_u64()).to_u32(), 1))
+    let w = std.num.max(g.w.to_u64() * h.to_u64() / g.h.to_u64(), 1).to_u32()
+    image.resample(g, w, h, .Bilinear) catch { _ => fail mangaclean.lang.Problem.TooLarge }
+}

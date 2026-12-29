@@ -1,0 +1,53 @@
+namespace mangaclean.app
+
+/// Where the page lies on the desk: page pixel `p` is drawn at `x + p * scale`.
+@derive(Copy)
+pub struct Frame {
+    pub x: f32
+    pub y: f32
+    pub scale: f32
+}
+
+/// How the user looks at a page. `zoom` 1 fits the page in the window; `dx`, `dy` move its middle.
+@derive(Copy)
+pub struct Look {
+    pub zoom: f32 = 1.0
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+}
+
+priv const MARGIN: f32 = 20.0
+
+priv fn fit(pw: f32, ph: f32, w: f32, h: f32) -> f32 {
+    let room_w = std.num.max(w - MARGIN * 2.0, 40.0)
+    let room_h = std.num.max(h - MARGIN * 2.0, 40.0)
+    std.num.min(std.num.min(room_w / pw, room_h / ph), 1.0)
+}
+
+/// The frame of a `pw` x `ph` page on a `w` x `h` desk.
+pub fn Look.frame(l: Look, pw: f32, ph: f32, w: f32, h: f32) -> Frame {
+    let scale = fit(pw, ph, w, h) * l.zoom
+    Frame { x: (w - pw * scale) * 0.5 + l.dx, y: (h - ph * scale) * 0.5 + l.dy, scale }
+}
+
+/// Keeps the page on the desk: it moves only along a side longer than the desk.
+pub fn Look.held(l: Look, pw: f32, ph: f32, w: f32, h: f32) -> Look {
+    let scale = fit(pw, ph, w, h) * l.zoom
+    let rx = std.num.max((pw * scale - w) * 0.5 + MARGIN, 0.0)
+    let ry = std.num.max((ph * scale - h) * 0.5 + MARGIN, 0.0)
+    let ry2 = if ph * scale <= h { 0.0 } else { ry }
+    let rx2 = if pw * scale <= w { 0.0 } else { rx }
+    Look { zoom: l.zoom, dx: std.num.clamp(l.dx, 0.0 - rx2, rx2), dy: std.num.clamp(l.dy, 0.0 - ry2, ry2) }
+}
+
+/// Zooms by `by` while the page point under (`x`, `y`) stays in place. The closest look shows one
+/// page pixel as four points.
+pub fn Look.zoomed(l: Look, by: f32, x: f32, y: f32, pw: f32, ph: f32, w: f32, h: f32) -> Look {
+    let f = l.frame(pw, ph, w, h)
+    let most = std.num.max(4.0 / fit(pw, ph, w, h), 1.0)
+    let zoom = std.num.clamp(l.zoom * by, 1.0, most)
+    let scale = fit(pw, ph, w, h) * zoom
+    let px = (x - f.x) / f.scale
+    let py = (y - f.y) / f.scale
+    Look { zoom, dx: x - px * scale - (w - pw * scale) * 0.5, dy: y - py * scale - (h - ph * scale) * 0.5 }.held(pw, ph, w, h)
+}

@@ -1,0 +1,12 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/mangaclean
+
+# The model has its own license and is not part of the repository
+model/

@@ -1,0 +1,19 @@
+namespace mangaclean.lang
+
+test "locale codes pick a language" {
+    assert Lang.from_code("id_ID.UTF-8") == .Some(.Id)
+    assert Lang.from_code("en-US") == .Some(.En)
+    assert Lang.from_code("C.UTF-8") == .Some(.En)
+    assert Lang.from_code("ja_JP") == .None
+    assert Lang.from_code("") == .None
+}
+
+test "every language keeps the placeholder in texts that name a file" {
+    for l in [Lang.En, Lang.Id] {
+        let s = l.strings()
+        for t in [s.saved.clone(), s.cannot_read.clone(), s.not_an_image.clone(), s.cannot_write.clone(), s.model_missing.clone(), s.model_damaged.clone()] {
+            assert t.contains("{}")
+        }
+        assert s.problem(.CannotRead("a.jpg")).contains("a.jpg")
+    }
+}

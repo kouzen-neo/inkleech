@@ -1,0 +1,78 @@
+namespace mangaclean.engine
+
+/// One brush stroke in page pixels. `erase` marks text the network missed; otherwise the stroke
+/// brings the original page back.
+pub struct Stroke {
+    pub erase: bool
+    pub radius: f32
+    pub points: Vec<(f32, f32)>
+}
+
+/// What a hand-painted pixel asks for.
+pub const HAND_NONE: u8 = 0
+pub const HAND_ERASE: u8 = 1
+pub const HAND_KEEP: u8 = 2
+
+/// Pixels of a `w` x `h` page touched by `strokes`; a later stroke covers an earlier one.
+pub fn paint(strokes: Vec<Stroke>, w: u64, h: u64) -> Vec<u8> {
+    let r: Vec<u8> = Vec.filled(w * h, HAND_NONE)
+    for s in strokes {
+        let v = if s.erase { HAND_ERASE } else { HAND_KEEP }
+        for i in 0..s.points.len() {
+            let a = s.points[if i == 0 { 0 } else { i - 1 }]
+            line(mut r, w, h, a, s.points[i], s.radius, v)
+        }
+    }
+    r
+}
+
+priv fn bound(v: f32, max: u64) -> u64 { std.num.clamp(v, 0.0, max.to_f32()).to_u64() }
+
+/// Fills every pixel within `r` of the line from `a` to `b`.
+priv fn line(mut m: Vec<u8>, w: u64, h: u64, a: (f32, f32), b: (f32, f32), r: f32, v: u8) {
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let len2 = dx * dx + dy * dy
+    for y in bound(std.num.min(a.1, b.1) - r, h)..bound(std.num.max(a.1, b.1) + r + 1.0, h) {
+        for x in bound(std.num.min(a.0, b.0) - r, w)..bound(std.num.max(a.0, b.0) + r + 1.0, w) {
+            let px = x.to_f32() + 0.5 - a.0
+            let py = y.to_f32() + 0.5 - a.1
+            let t = if len2 > 0.0 { std.num.clamp((px * dx + py * dy) / len2, 0.0, 1.0) } else { 0.0 }
+            let ex = px - dx * t
+            let ey = py - dy * t
+            if ex * ex + ey * ey <= r * r { m[y * w + x] = v }
+        }
+    }
+}
+
+/// Erases `text` plus the hand-marked pixels, then puts the original back where the hand says so.
+pub fn erase_with(g: image.Image, text: Vec<u8>, strokes: Vec<Stroke>) -> image.Image
+    requires text.len() == g.w.to_u64() * g.h.to_u64() && g.pixels.len() == text.len() * 4
+{
+    if strokes.is_empty() { return erase(g, text) }
+    let hand = paint(strokes, g.w.to_u64(), g.h.to_u64())
+    let all = text.clone()
+    for p in 0..all.len() {
+        if hand[p] == HAND_ERASE { all[p] = 1 } else if hand[p] == HAND_KEEP { all[p] = 0 }
+    }
+    let r = erase(g, all)
+    for p in 0..all.len() {
+        if hand[p] == HAND_KEEP { for c in 0..4u64 { r.pixels[p * 4 + c] = g.pixels[p * 4 + c] } }
+    }
+    r
+}
+
+/// One bit per pixel, so a long book keeps its text masks in little memory.
+pub fn pack(m: Vec<u8>) -> Vec<u8> {
+    let r: Vec<u8> = Vec.filled((m.len() + 7) / 8, 0)
+    for i in 0..m.len() { if m[i] != 0 { r[i / 8] = r[i / 8] | (1u8 << (i % 8).to_u8()) } }
+    r
+}
+
+pub fn unpack(b: Vec<u8>, n: u64) -> Vec<u8>
+    requires b.len() * 8 >= n
+{
+    let r: Vec<u8> = Vec.filled(n, 0)
+    for i in 0..n { r[i] = (b[i / 8] >> (i % 8).to_u8()) & 1 }
+    r
+}

@@ -1,0 +1,52 @@
+namespace mangaclean.book
+
+test "pages sort by number" {
+    assert before("2.jpg", "10.jpg")
+    assert before("ch1/p09.png", "ch1/p10.png")
+    assert before("a.jpg", "B.jpg")
+    assert !before("10.jpg", "2.jpg")
+    assert !before("a.jpg", "a.jpg")
+    assert before("a.jpg", "a.jpg2")
+}
+
+test "names of cleaned pages do not collide" {
+    let s = Saver {}
+    assert s.free_name("x/a.jpg", true) == "x/a.png"
+    assert s.free_name("x/a.png", true) == "x/a.png.png"
+    assert s.free_name("x/b.jpg", false) == "x/b.jpg"
+    assert cleaned_book("/m/One 1.5.cbz") == "/m/One 1.5-cleaned.cbz"
+}
+
+test "a book keeps its order, untouched pages and other files" {
+    provide { std.sys.MemFs } {
+        let a = zip.Archive.new()
+        a.put("p10.jpg", [1, 2], .Stored)?
+        a.put("p2.jpg", [3], .Stored)?
+        a.put("ComicInfo.xml", [60, 62], .Deflated)?
+        a.put("__MACOSX/._p2.jpg", [9], .Stored)?
+        std.sys.Fs.write("/b.cbz", zip.Archive.to_bytes(a))?
+        let l = Library { pages: [], books: [] }
+        l.add("/b.cbz")?
+        assert l.pages.len() == 2
+        assert l.pages[0].name == "p2.jpg"
+        assert l.bytes(0)? == [3]
+        let s = Saver {}
+        s.put(l, 0, .None)?
+        s.put(l, 1, .Some([7, 7, 7]))?
+        assert s.place == "/b-cleaned.cbz"
+        let r = zip.Archive.from_bytes(std.sys.Fs.read("/b-cleaned.cbz")?)?
+        assert r.bytes("p2.jpg", zip.Options.default())? == [3]
+        assert r.bytes("p10.png", zip.Options.default())? == [7, 7, 7]
+        assert r.bytes("ComicInfo.xml", zip.Options.default())? == [60, 62]
+    }
+}
+
+test "a file that is no book is refused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/b.cbz", [1, 2, 3])?
+        let l = Library { pages: [], books: [] }
+        assert (try l.add("/b.cbz")).is_err()
+        assert (try l.add("/none.jpg")).is_err()
+        assert l.pages.is_empty()
+    }
+}

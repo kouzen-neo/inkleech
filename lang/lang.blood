@@ -1,0 +1,121 @@
+namespace mangaclean.lang
+
+/// Every text the user can see. To add a language, copy `en.blood`, translate it, and add it to
+/// `Lang` and `ALL`: the compiler refuses a language with a missing text. `{}` is replaced by a name.
+pub struct Strings {
+    /// The language's own name, shown in the language menu.
+    pub name: str
+    pub code: str
+    pub title: str
+    pub open: str
+    pub open_files: str
+    pub open_folder: str
+    pub start: str
+    pub compare: str
+    pub erase: str
+    pub restore: str
+    pub saving: str
+    pub edits_lost: str
+    pub go_on: str
+    pub cancel: str
+    pub cleaning: str
+    pub save: str
+    pub saved: str
+    pub usage: str
+    pub cannot_read: str
+    pub not_an_image: str
+    pub cannot_write: str
+    pub too_large: str
+    pub model_missing: str
+    pub model_damaged: str
+    pub no_window: str
+    pub not_a_book: str
+    pub no_pages: str
+    pub no_picker: str
+}
+
+@derive(Copy, Eq, Show)
+pub enum Lang { En, Id }
+
+/// Everything that can go wrong in front of the user.
+pub enum Problem {
+    Usage
+    CannotRead(str)
+    NotAnImage(str)
+    CannotWrite(str)
+    TooLarge
+    ModelMissing(str)
+    ModelDamaged(str)
+    NoWindow
+    NotABook(str)
+    NoPages(str)
+    NoPicker
+}
+
+pub const ALL: [Lang; 2] = [.En, .Id]
+
+pub fn Lang.strings(l: Lang) -> Strings {
+    match l {
+        .En => en()
+        .Id => id()
+    }
+}
+
+/// The language of a locale or language code such as `id_ID.UTF-8`, `id` or `en-US`.
+pub fn Lang.from_code(code: str) -> Option<Lang> {
+    let c = std.text.ascii_lower_str(code)
+    let n: u64 = 0
+    while n < c.len() && c.byte(n) >= 'a' && c.byte(n) <= 'z' { n += 1 }
+    match c[0..n] {
+        "en" | "c" | "posix" => .Some(.En)
+        "id" | "in" => .Some(.Id)
+        _ => .None
+    }
+}
+
+/// The language chosen in the app, else the system language, else English.
+pub fn Lang.preferred() -> Lang needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("MANGACLEAN_LANG") is .Some(v) && Lang.from_code(v) is .Some(l) { return l }
+    if settings_dir() is .Some(dir) {
+        // No readable setting means that no language was chosen yet.
+        if (try std.sys.Fs.read_text(std.path.join(dir, "language"))).ok() is .Some(code) && Lang.from_code(code) is .Some(l) { return l }
+    }
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if std.sys.Env.var(name) is .Some(v) && !v.is_empty() { return Lang.from_code(v) ?? .En }
+    }
+    .En
+}
+
+/// Remembers the language for the next start. A failure only means it is not remembered.
+pub fn Lang.remember(l: Lang) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = settings_dir() else { return false }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(std.path.join(dir, "language"), l.strings().code)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn settings_dir() -> Option<str> needs { std.sys.Env } {
+    for name in ["XDG_CONFIG_HOME", "APPDATA"] {
+        if std.sys.Env.var_non_empty(name) is .Some(v) { return .Some(std.path.join(v, "mangaclean")) }
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(v) { return .Some(std.path.join(v, ".config/mangaclean")) }
+    .None
+}
+
+pub fn Strings.problem(s: Strings, p: Problem) -> str {
+    match p {
+        .Usage => s.usage.clone()
+        .CannotRead(path) => s.cannot_read.replace("{}", path)
+        .NotAnImage(path) => s.not_an_image.replace("{}", path)
+        .CannotWrite(path) => s.cannot_write.replace("{}", path)
+        .TooLarge => s.too_large.clone()
+        .ModelMissing(path) => s.model_missing.replace("{}", path)
+        .ModelDamaged(path) => s.model_damaged.replace("{}", path)
+        .NoWindow => s.no_window.clone()
+        .NotABook(path) => s.not_a_book.replace("{}", path)
+        .NoPages(path) => s.no_pages.replace("{}", path)
+        .NoPicker => s.no_picker.clone()
+    }
+}

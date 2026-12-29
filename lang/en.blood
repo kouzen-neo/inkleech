@@ -1,0 +1,34 @@
+namespace mangaclean.lang
+
+pub fn en() -> Strings {
+    Strings {
+        name: "English"
+        code: "en"
+        open: "Open"
+        open_files: "Images or CBZ"
+        open_folder: "Folder"
+        start: "Open manga pages to remove their text"
+        compare: "Compare"
+        erase: "Erase"
+        restore: "Restore"
+        saving: "Saving"
+        edits_lost: "Your brush edits are not saved"
+        go_on: "Discard"
+        cancel: "Cancel"
+        not_a_book: "Can't open this CBZ: {}"
+        no_pages: "No images in {}"
+        no_picker: "Install zenity or kdialog to choose files here"
+        title: "Manga Text Cleaner"
+        cleaning: "Removing text"
+        save: "Save"
+        saved: "Saved to {}"
+        usage: "Usage:\n  mangaclean [--lang CODE] [--model FILE] [IMAGE | FOLDER | CBZ]...        open a window\n  mangaclean [--lang CODE] [--model FILE] clean IMAGE | FOLDER | CBZ ...   clean and save, no window"
+        cannot_read: "Can't read {}"
+        not_an_image: "Not a supported image: {}"
+        cannot_write: "Can't write {}"
+        too_large: "This image is too large"
+        model_missing: "Model not found: {}"
+        model_damaged: "The model file is damaged: {}"
+        no_window: "Can't open a window"
+    }
+}

@@ -1,0 +1,397 @@
+namespace mangaclean.engine
+
+// A small inference engine for the TextSeg model (the MTC1 format written by tools/convert.py).
+// Tensors are NHWC. The channel count in memory is rounded up to a multiple of 8, so every
+// loop works on full f32x8 vectors.
+
+pub struct BadModel { reason: str }
+
+priv struct Op {
+    kind: u64
+    a: u64
+    b: u64
+    out: u64
+    ic: u64
+    oc: u64
+    k: u64
+    stride: u64
+    act: u64
+    weights: u64
+    bias: u64
+}
+
+pub struct Network {
+    priv ops: Vec<Op>
+    priv slots: u64
+    priv output: u64
+    priv mean: [f32; 3]
+    priv std: [f32; 3]
+    priv weights: Vec<f32>
+}
+
+/// An `h` x `w` x `c` tensor; `cs` is the channel stride in memory.
+pub struct Tensor {
+    pub h: u64 = 0
+    pub w: u64 = 0
+    pub c: u64 = 0
+    pub cs: u64 = 0
+    pub d: Vec<f32> = []
+}
+
+priv fn round8(n: u64) -> u64 { (n + 7) / 8 * 8 }
+
+priv fn read_u32(b: [u8], at: u64) -> u64 {
+    b[at].to_u64() | (b[at + 1].to_u64() << 8) | (b[at + 2].to_u64() << 16) | (b[at + 3].to_u64() << 24)
+}
+
+priv fn read_f32(b: [u8], at: u64) -> f32 { std.simd.f32x2.lane(std.simd.f32x2.load(b, at), 0) }
+
+pub fn Network.read(b: [u8]) -> Network fails { BadModel } {
+    if b.len() < 44 || b[0] != 'M' || b[1] != 'T' || b[2] != 'C' || b[3] != '1' {
+        fail BadModel { reason: "not an MTC1 file" }
+    }
+    let nop = read_u32(b, 4)
+    let nslot = read_u32(b, 8)
+    let output = read_u32(b, 12)
+    let nf = read_u32(b, 16)
+    let start = 44 + nop * 44
+    if nop > 4096 || nslot > 256 || output >= nslot || b.len() != start + nf * 4 || nf % 8 != 0 {
+        fail BadModel { reason: "file size does not match" }
+    }
+    let ops: Vec<Op> = Vec.with_capacity<Op>(nop)
+    for i in 0..nop {
+        let p = 44 + i * 44
+        let o = Op {
+            kind: read_u32(b, p), a: read_u32(b, p + 4), b: read_u32(b, p + 8), out: read_u32(b, p + 12)
+            ic: read_u32(b, p + 16), oc: read_u32(b, p + 20), k: read_u32(b, p + 24), stride: read_u32(b, p + 28)
+            act: read_u32(b, p + 32), weights: read_u32(b, p + 36), bias: read_u32(b, p + 40)
+        }
+        if o.a >= nslot || o.b >= nslot || o.out >= nslot || o.kind > 6 { fail BadModel { reason: "unknown operation" } }
+        ops.push(o)
+    }
+    let weights: Vec<f32> = Vec.filled(nf, 0.0)
+    let ws = weights.items.slice_mut(0, nf)
+    for i in 0..nf / 8 { std.simd.f32x8.store_slice(std.simd.f32x8.load(b, start + i * 32), mut ws, i * 8) }
+    Network {
+        ops: move ops, slots: nslot, output
+        mean: [read_f32(b, 20), read_f32(b, 24), read_f32(b, 28)]
+        std: [read_f32(b, 32), read_f32(b, 36), read_f32(b, 40)]
+        weights: move weights
+    }
+}
+
+@inline(always)
+priv fn activate(v: simd<f32, 8>, act: u64) -> simd<f32, 8> {
+    if act == 1 { return std.simd.f32x8.max(v, std.simd.f32x8.splat(0.0)) }
+    if act == 2 || act == 3 {
+        let g = std.simd.f32x8.clamp(std.simd.f32x8.fma(v, std.simd.f32x8.splat(0.16666667), std.simd.f32x8.splat(0.5)), 0.0, 1.0)
+        return if act == 2 { std.simd.f32x8.mul(v, g) } else { g }
+    }
+    v
+}
+
+priv fn tensor(h: u64, w: u64, c: u64) -> Tensor {
+    let cs = round8(c)
+    Tensor { h, w, c, cs, d: Vec.filled(h * w * cs, 0.0) }
+}
+
+/// A copy of `t` with a zero border of `p`, so convolutions need no edge cases.
+priv fn pad_edges(t: Tensor, p: u64) -> Tensor needs { std.tasks.Tasks } {
+    let r = tensor(t.h + 2 * p, t.w + 2 * p, t.c)
+    let line = r.w * r.cs
+    let fill = t.w * t.cs
+    let src = t.d.view_of()
+    let dst = r.d.items.slice_mut(p * line, (p + t.h) * line)
+    let shift = p * r.cs
+    std.tasks.par_for_chunks_mut(mut dst, line * 32) { ci, mut ch =>
+        for j in 0..ch.len() / line {
+            let s = src[(ci * 32 + j) * fill..(ci * 32 + j + 1) * fill]
+            for x in 0..fill / 8 { std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(s, x * 8), mut ch, j * line + shift + x * 8) }
+        }
+    }
+    r
+}
+
+/// 6 pixels x 16 output channels at once.
+@inline(always)
+priv fn kernel6x16(src: [f32], w: [f32], bias: [f32], mut dst: [f32], at: u64, cs: u64, x0: u64, k: u64, lx: u64, lb: u64, ic: u64, ics: u64, act: u64) {
+    let b0 = std.simd.f32x8.load_slice(bias, 0)
+    let b1 = std.simd.f32x8.load_slice(bias, 8)
+    let a0 = b0
+    let a1 = b0
+    let a2 = b0
+    let a3 = b0
+    let a4 = b0
+    let a5 = b0
+    let c0 = b1
+    let c1 = b1
+    let c2 = b1
+    let c3 = b1
+    let c4 = b1
+    let c5 = b1
+    for ky in 0..k {
+        let s = src[x0 + ky * lb..x0 + ky * lb + 5 * lx + (k - 1) * ics + ic]
+        for kx in 0..k {
+            let ww = w[(ky * k + kx) * ic * 16..(ky * k + kx + 1) * ic * 16]
+            let s0 = s[kx * ics..kx * ics + ic]
+            let s1 = s[lx + kx * ics..lx + kx * ics + ic]
+            let s2 = s[2 * lx + kx * ics..2 * lx + kx * ics + ic]
+            let s3 = s[3 * lx + kx * ics..3 * lx + kx * ics + ic]
+            let s4 = s[4 * lx + kx * ics..4 * lx + kx * ics + ic]
+            let s5 = s[5 * lx + kx * ics..5 * lx + kx * ics + ic]
+            for i in 0..ic {
+                let w0 = std.simd.f32x8.load_slice(ww, i * 16)
+                let w1 = std.simd.f32x8.load_slice(ww, i * 16 + 8)
+                let v0 = std.simd.f32x8.splat(s0[i])
+                a0 = std.simd.f32x8.fma(v0, w0, a0)
+                c0 = std.simd.f32x8.fma(v0, w1, c0)
+                let v1 = std.simd.f32x8.splat(s1[i])
+                a1 = std.simd.f32x8.fma(v1, w0, a1)
+                c1 = std.simd.f32x8.fma(v1, w1, c1)
+                let v2 = std.simd.f32x8.splat(s2[i])
+                a2 = std.simd.f32x8.fma(v2, w0, a2)
+                c2 = std.simd.f32x8.fma(v2, w1, c2)
+                let v3 = std.simd.f32x8.splat(s3[i])
+                a3 = std.simd.f32x8.fma(v3, w0, a3)
+                c3 = std.simd.f32x8.fma(v3, w1, c3)
+                let v4 = std.simd.f32x8.splat(s4[i])
+                a4 = std.simd.f32x8.fma(v4, w0, a4)
+                c4 = std.simd.f32x8.fma(v4, w1, c4)
+                let v5 = std.simd.f32x8.splat(s5[i])
+                a5 = std.simd.f32x8.fma(v5, w0, a5)
+                c5 = std.simd.f32x8.fma(v5, w1, c5)
+            }
+        }
+    }
+    std.simd.f32x8.store_slice(activate(a0, act), mut dst, at)
+    std.simd.f32x8.store_slice(activate(c0, act), mut dst, at + 8)
+    std.simd.f32x8.store_slice(activate(a1, act), mut dst, at + cs)
+    std.simd.f32x8.store_slice(activate(c1, act), mut dst, at + cs + 8)
+    std.simd.f32x8.store_slice(activate(a2, act), mut dst, at + 2 * cs)
+    std.simd.f32x8.store_slice(activate(c2, act), mut dst, at + 2 * cs + 8)
+    std.simd.f32x8.store_slice(activate(a3, act), mut dst, at + 3 * cs)
+    std.simd.f32x8.store_slice(activate(c3, act), mut dst, at + 3 * cs + 8)
+    std.simd.f32x8.store_slice(activate(a4, act), mut dst, at + 4 * cs)
+    std.simd.f32x8.store_slice(activate(c4, act), mut dst, at + 4 * cs + 8)
+    std.simd.f32x8.store_slice(activate(a5, act), mut dst, at + 5 * cs)
+    std.simd.f32x8.store_slice(activate(c5, act), mut dst, at + 5 * cs + 8)
+}
+
+/// One pixel x 8 channels; `lw` is the width of the weight group (16 or 8), `gw` the offset inside it.
+@inline(always)
+priv fn kernel1x8(src: [f32], w: [f32], bias: [f32], mut dst: [f32], at: u64, x0: u64, k: u64, lb: u64, ic: u64, ics: u64, lw: u64, gw: u64, act: u64) {
+    let a = std.simd.f32x8.load_slice(bias, gw)
+    for ky in 0..k {
+        for kx in 0..k {
+            let s = src[x0 + ky * lb + kx * ics..x0 + ky * lb + kx * ics + ic]
+            let p = (ky * k + kx) * ic * lw + gw
+            for i in 0..ic { a = std.simd.f32x8.fma(std.simd.f32x8.splat(s[i]), std.simd.f32x8.load_slice(w, p + i * lw), a) }
+        }
+    }
+    std.simd.f32x8.store_slice(activate(a, act), mut dst, at)
+}
+
+priv fn conv(t: Tensor, o: Op, weights: [f32]) -> Tensor needs { std.tasks.Tasks } {
+    let k = o.k
+    let s = o.stride
+    let r = tensor((t.h + s - 1) / s, (t.w + s - 1) / s, o.oc)
+    let padded: Tensor = if k > 1 { pad_edges(t, k / 2) } else { Tensor {} }
+    let src = if k > 1 { padded.d.view_of() } else { t.d.view_of() }
+    let ics = t.cs
+    let lb = (t.w + k / 2 * 2) * ics
+    let cs = r.cs
+    let rw = r.w
+    let line = rw * cs
+    let ic = o.ic
+    let act = o.act
+    let unit = k * k * ic
+    let w = weights[o.weights..o.weights + unit * cs]
+    let bias = weights[o.bias..o.bias + cs]
+    let rows: u64 = 4
+    let dst = r.d.items.slice_mut(0, r.h * line)
+    std.tasks.par_for_chunks_mut(mut dst, line * rows) { ci, mut ch =>
+        let g: u64 = 0
+        while g < cs {
+            let lw: u64 = if g + 16 <= cs { 16 } else { 8 }
+            let wg = w[g * unit..(g + lw) * unit]
+            let bg = bias[g..g + lw]
+            for j in 0..ch.len() / line {
+                let y = (ci * rows + j) * s * lb
+                let x: u64 = 0
+                if lw == 16 {
+                    while x + 6 <= rw {
+                        kernel6x16(src, wg, bg, mut ch, j * line + x * cs + g, cs, y + x * s * ics, k, s * ics, lb, ic, ics, act)
+                        x += 6
+                    }
+                }
+                while x < rw {
+                    kernel1x8(src, wg, bg, mut ch, j * line + x * cs + g, y + x * s * ics, k, lb, ic, ics, lw, 0, act)
+                    if lw == 16 { kernel1x8(src, wg, bg, mut ch, j * line + x * cs + g + 8, y + x * s * ics, k, lb, ic, ics, lw, 8, act) }
+                    x += 1
+                }
+            }
+            g += lw
+        }
+    }
+    r
+}
+
+priv fn conv_dw(t: Tensor, o: Op, weights: [f32]) -> Tensor needs { std.tasks.Tasks } {
+    let k = o.k
+    let s = o.stride
+    let r = tensor((t.h + s - 1) / s, (t.w + s - 1) / s, o.oc)
+    let padded = pad_edges(t, k / 2)
+    let src = padded.d.view_of()
+    let cs = r.cs
+    let lb = padded.w * cs
+    let rw = r.w
+    let line = rw * cs
+    let act = o.act
+    let w = weights[o.weights..o.weights + k * k * cs]
+    let bias = weights[o.bias..o.bias + cs]
+    let dst = r.d.items.slice_mut(0, r.h * line)
+    std.tasks.par_for_chunks_mut(mut dst, line * 4) { ci, mut ch =>
+        for j in 0..ch.len() / line {
+            for x in 0..rw {
+                let p = (ci * 4 + j) * s * lb + x * s * cs
+                let g: u64 = 0
+                while g < cs {
+                    let a = std.simd.f32x8.load_slice(bias, g)
+                    for ky in 0..k {
+                        for kx in 0..k {
+                            a = std.simd.f32x8.fma(std.simd.f32x8.load_slice(src, p + ky * lb + kx * cs + g), std.simd.f32x8.load_slice(w, (ky * k + kx) * cs + g), a)
+                        }
+                    }
+                    std.simd.f32x8.store_slice(activate(a, act), mut ch, j * line + x * cs + g)
+                    g += 8
+                }
+            }
+        }
+    }
+    r
+}
+
+priv fn mean_pool(t: Tensor) -> Tensor {
+    let r = tensor(1, 1, t.c)
+    let src = t.d.view_of()
+    let dst = r.d.items.slice_mut(0, r.cs)
+    let inv = std.simd.f32x8.splat(1.0 / (t.h * t.w).to_f32())
+    let g: u64 = 0
+    while g < t.cs {
+        let total = std.simd.f32x8.splat(0.0)
+        // Sum per row first, to keep f32 rounding small on large maps.
+        for y in 0..t.h {
+            let a = std.simd.f32x8.splat(0.0)
+            for x in 0..t.w { a = std.simd.f32x8.add(a, std.simd.f32x8.load_slice(src, (y * t.w + x) * t.cs + g)) }
+            total = std.simd.f32x8.add(total, a)
+        }
+        std.simd.f32x8.store_slice(std.simd.f32x8.mul(total, inv), mut dst, g)
+        g += 8
+    }
+    r
+}
+
+/// With `scale`, multiplies each channel by `b` (1 x 1 x c). Otherwise adds two tensors of the same size.
+priv fn combine(a: Tensor, b: Tensor, scale: bool) -> Tensor needs { std.tasks.Tasks } {
+    let r = tensor(a.h, a.w, a.c)
+    let sa = a.d.view_of()
+    let sb = b.d.view_of()
+    let cs = a.cs
+    let rows = a.w * cs * 8
+    let dst = r.d.items.slice_mut(0, sa.len())
+    std.tasks.par_for_chunks_mut(mut dst, rows) { ci, mut ch =>
+        let ofs = ci * rows
+        let i: u64 = 0
+        while i < ch.len() {
+            let va = std.simd.f32x8.load_slice(sa, ofs + i)
+            let v = if scale { std.simd.f32x8.mul(va, std.simd.f32x8.load_slice(sb, i % cs)) } else { std.simd.f32x8.add(va, std.simd.f32x8.load_slice(sb, ofs + i)) }
+            std.simd.f32x8.store_slice(v, mut ch, i)
+            i += 8
+        }
+    }
+    r
+}
+
+priv fn concat(a: Tensor, b: Tensor) -> Tensor needs { std.tasks.Tasks } {
+    let r = tensor(a.h, a.w, a.c + b.c)
+    let sa = a.d.view_of()
+    let sb = b.d.view_of()
+    let ca = a.cs
+    let cb = b.cs
+    let cs = r.cs
+    let rw = r.w
+    let dst = r.d.items.slice_mut(0, r.h * rw * cs)
+    std.tasks.par_for_chunks_mut(mut dst, rw * cs * 8) { ci, mut ch =>
+        for x in 0..ch.len() / cs {
+            let p = ci * 8 * rw + x
+            let i: u64 = 0
+            while i < ca {
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(sa, p * ca + i), mut ch, x * cs + i)
+                i += 8
+            }
+            i = 0
+            while i < cb {
+                std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(sb, p * cb + i), mut ch, x * cs + ca + i)
+                i += 8
+            }
+        }
+    }
+    r
+}
+
+priv fn upsample2(t: Tensor) -> Tensor needs { std.tasks.Tasks } {
+    let r = tensor(t.h * 2, t.w * 2, t.c)
+    let src = t.d.view_of()
+    let cs = t.cs
+    let tw = t.w
+    let line = tw * 2 * cs
+    let dst = r.d.items.slice_mut(0, r.h * line)
+    std.tasks.par_for_chunks_mut(mut dst, line * 8) { ci, mut ch =>
+        for j in 0..ch.len() / line {
+            let y = (ci * 8 + j) / 2
+            for x in 0..tw * 2 {
+                let i: u64 = 0
+                while i < cs {
+                    std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(src, (y * tw + x / 2) * cs + i), mut ch, j * line + x * cs + i)
+                    i += 8
+                }
+            }
+        }
+    }
+    r
+}
+
+/// Runs the network on tightly packed `w` x `h` RGB (multiples of 32). Returns logits: text in
+/// channel 0, bubble interior in channel 1; above zero means a probability over 50%.
+pub fn Network.run(j: Network, rgb: [u8], w: u64, h: u64) -> Tensor needs { std.tasks.Tasks }
+    requires w % 32 == 0 && h % 32 == 0 && w > 0 && h > 0 && rgb.len() == w * h * 3
+{
+    let slots: Vec<Tensor> = Vec.with_capacity<Tensor>(j.slots)
+    for _i in 0..j.slots { slots.push(Tensor {}) }
+    let input = tensor(h, w, 3)
+    let mean = j.mean
+    let sd = j.std
+    let dst = input.d.items.slice_mut(0, h * w * 8)
+    std.tasks.par_for_chunks_mut(mut dst, w * 8 * 32) { ci, mut ch =>
+        let p = ci * w * 32
+        for i in 0..ch.len() / 8 {
+            for c in 0..3u64 { ch[i * 8 + c] = (rgb[(p + i) * 3 + c].to_f32() / 255.0 - mean[c]) / sd[c] }
+        }
+    }
+    slots[0] = move input
+    let weights = j.weights.view_of()
+    for o in j.ops {
+        let r = match o.kind {
+            0 => conv(slots[o.a], o, weights)
+            1 => conv_dw(slots[o.a], o, weights)
+            2 => mean_pool(slots[o.a])
+            3 => combine(slots[o.a], slots[o.b], true)
+            4 => combine(slots[o.a], slots[o.b], false)
+            5 => concat(slots[o.a], slots[o.b])
+            _ => upsample2(slots[o.a])
+        }
+        slots[o.out] = move r
+    }
+    let output = std.mem.replace(mut slots[j.output], Tensor {})
+    move output
+}

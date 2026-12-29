@@ -1,0 +1,29 @@
+namespace mangaclean.app
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.05 }
+
+test "a page fits the desk and sits in the middle" {
+    let f = (Look {}).frame(1000.0, 2000.0, 840.0, 1040.0)
+    assert near(f.scale, 0.5)
+    assert near(f.x, 170.0)
+    assert near(f.y, 20.0)
+}
+
+test "zooming keeps the point under the pointer" {
+    let a = (Look { zoom: 3.0 }).frame(1000.0, 2000.0, 840.0, 1040.0)
+    let px = (400.0 - a.x) / a.scale
+    let py = (600.0 - a.y) / a.scale
+    let l = (Look { zoom: 3.0 }).zoomed(1.5, 400.0, 600.0, 1000.0, 2000.0, 840.0, 1040.0)
+    let b = l.frame(1000.0, 2000.0, 840.0, 1040.0)
+    assert near(b.scale, 2.25)
+    assert near(b.x + px * b.scale, 400.0)
+    assert near(b.y + py * b.scale, 600.0)
+}
+
+test "zooming out ends at the fitted page, and a page can't be lost off the desk" {
+    let l = (Look { zoom: 3.0, dx: 200.0, dy: 100.0 }).zoomed(0.01, 10.0, 10.0, 1000.0, 2000.0, 840.0, 1040.0)
+    assert near(l.zoom, 1.0) && near(l.dx, 0.0) && near(l.dy, 0.0)
+    let far = (Look { zoom: 2.0, dx: 9999.0, dy: 0.0 - 9999.0 }).held(1000.0, 2000.0, 840.0, 1040.0)
+    let f = far.frame(1000.0, 2000.0, 840.0, 1040.0)
+    assert f.x < 840.0 && f.y + 2000.0 * f.scale > 0.0
+}

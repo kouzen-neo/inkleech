@@ -1,0 +1,48 @@
+namespace mangaclean.app
+
+/// Asks for files or a folder with the system's own dialog, on the window's thread as macOS demands.
+/// Nothing is chosen when the user cancels. Returns `.None` where `ui.desktop` has no dialog (Linux).
+pub fn native(folder: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails { mangaclean.lang.Problem } {
+    let types = [t.clone() for t in mangaclean.book.IMAGE_TYPES]
+    for t in mangaclean.book.BOOK_TYPES { types.push(t.clone()) }
+    let chosen = try {
+        ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            can_choose_files: !folder, can_choose_directories: folder, allows_multiple: !folder
+            allowed_extensions: if folder { [] } else { types }
+        })?
+    } catch {
+        ui.desktop.Error.Unsupported => return .None
+        _ => fail mangaclean.lang.Problem.NoPicker
+    }
+    .Some(chosen ?? [])
+}
+
+/// Linux: the dialog program of the desktop, kdialog on KDE and zenity elsewhere, whichever is
+/// installed. Look at it with `answer`.
+pub fn helper(folder: bool) -> std.sys.IoChild needs { std.sys.Process, std.sys.Env } fails { mangaclean.lang.Problem } {
+    let types = [t.clone() for t in mangaclean.book.IMAGE_TYPES]
+    for t in mangaclean.book.BOOK_TYPES { types.push(t.clone()) }
+    let globs = std.text.join(["*.${t}" for t in types], " ")
+    let kdialog: (str, Vec<str>) = ("kdialog", if folder { ["--getexistingdirectory", "."] } else { ["--multiple", "--separate-output", "--getopenfilename", ".", globs.clone()] })
+    let zenity: (str, Vec<str>) = ("zenity", if folder { ["--file-selection", "--directory"] } else { ["--file-selection", "--multiple", "--separator=\n", "--file-filter=${globs}"] })
+    let kde = (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("KDE")
+    for (program, args) in (if kde { [move kdialog, move zenity] } else { [move zenity, move kdialog] }) {
+        let c = std.sys.command(program)
+        c.args = args.clone()
+        return std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }) catch { std.sys.IoError { .. } => continue }
+    }
+    fail mangaclean.lang.Problem.NoPicker
+}
+
+/// The chosen paths, or the dialog itself while it is still open.
+pub fn answer(move child: std.sys.IoChild) -> Result<Vec<str>, std.sys.IoChild> needs { std.sys.Process } {
+    let over = child.wait_within(0) catch { std.sys.IoError { .. } => { std.sys.IoChild.abort(move child); return .Ok([]) } }
+    if over.is_none() { return .Err(move child) }
+    let out = std.sys.IoChild.close(move child) catch { std.sys.IoError { .. } => return .Ok([]) }
+    .Ok([l.clone() for l in out.stdout.split("\n") if l.starts_with("/")])
+}
+
+/// Keeps `d` as the open dialog; one that was open before is closed.
+pub fn hold(mut slot: Option<std.sys.IoChild>, move d: std.sys.IoChild) needs { std.sys.Process } {
+    if std.mem.replace(mut slot, .Some(move d)) is .Some(old) { std.sys.IoChild.abort(move old) }
+}

@@ -1,0 +1,34 @@
+namespace mangaclean.lang
+
+pub fn id() -> Strings {
+    Strings {
+        name: "Bahasa Indonesia"
+        code: "id"
+        open: "Buka"
+        open_files: "Gambar atau CBZ"
+        open_folder: "Folder"
+        start: "Buka halaman manga untuk menghapus teksnya"
+        compare: "Bandingkan"
+        erase: "Hapus"
+        restore: "Kembalikan"
+        saving: "Menyimpan"
+        edits_lost: "Hasil kuas belum disimpan"
+        go_on: "Buang"
+        cancel: "Batal"
+        not_a_book: "CBZ ini tidak bisa dibuka: {}"
+        no_pages: "Tidak ada gambar di {}"
+        no_picker: "Pasang zenity atau kdialog untuk memilih berkas di sini"
+        title: "Pembersih Teks Manga"
+        cleaning: "Menghapus teks"
+        save: "Simpan"
+        saved: "Tersimpan di {}"
+        usage: "Pakai:\n  mangaclean [--lang KODE] [--model BERKAS] [GAMBAR | FOLDER | CBZ]...       buka jendela\n  mangaclean [--lang KODE] [--model BERKAS] clean GAMBAR | FOLDER | CBZ ...  bersihkan dan simpan, tanpa jendela"
+        cannot_read: "Tidak bisa membaca {}"
+        not_an_image: "Bukan gambar yang didukung: {}"
+        cannot_write: "Tidak bisa menulis {}"
+        too_large: "Gambar ini terlalu besar"
+        model_missing: "Model tidak ditemukan: {}"
+        model_damaged: "Berkas model rusak: {}"
+        no_window: "Jendela tidak bisa dibuka"
+    }
+}

@@ -1,0 +1,575 @@
+namespace mangaclean.app
+
+// The main screen: the page fills the window, with one thin toolbar on top, the page list on the
+// left, and a before/after line that can be dragged.
+
+priv const BAR: f32 = 44.0
+priv const RAIL: f32 = 92.0
+priv const THUMB: f32 = 60.0
+priv const GRIP: f32 = 18.0
+/// Canvas strokes per layer of a long brush trail; one canvas holds 256.
+priv const TRAIL: u64 = 200
+
+@derive(Copy, Eq)
+pub enum Tool { Compare, Erase, Restore }
+
+@derive(Copy, Eq)
+priv enum Menu { Closed, Open, Language }
+
+/// What the pointer drags.
+@derive(Copy)
+priv enum Drag { None, Line, Brush, Pan { x: f32, y: f32 } }
+
+/// A pointer place on a desk of size `w` x `h`.
+@derive(Copy, Eq)
+pub struct At { x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Select(u64), Next, Back, Tick, Save, Undo
+    Menu(u64), CloseMenu, Pick(bool), Language(u64)
+    Discard, Cancel, Close
+    Use(Tool), Size(f32), Zoom { by: f32, w: f32, h: f32 }
+    /// The page list starts at this page, or follows the current one after a page change.
+    Roll(u64)
+    Down { at: At, pan: bool }, Move(At), Up, Leave, Wheel { at: At, dx: f32, dy: f32, zoom: bool }
+}
+
+priv struct Sheet {
+    name: str
+    w: f32 = 1.0
+    h: f32 = 1.0
+    original: ui.ImageId = ui.ImageId.none()
+    cleaned: ui.ImageId = ui.ImageId.none()
+    thumb: ui.ImageId = ui.ImageId.none()
+    problem: Option<mangaclean.lang.Problem> = .None
+    /// The left part (0..1) that still shows the original page.
+    line: f32 = 1.0
+}
+
+priv enum Note { None, Saving { done: u64, total: u64 }, Saved { place: str }, Trouble(mangaclean.lang.Problem) }
+
+/// Waits for the user to give up unsaved brush edits.
+priv enum Ask { Nothing, Open(Vec<str>), Close }
+
+priv struct State {
+    lang: mangaclean.lang.Lang
+    text: mangaclean.lang.Strings
+    sheets: Vec<Sheet> = []
+    current: u64 = 0
+    /// The first page in the list, unless `follow` is set and the current page would be out of sight.
+    first: u64 = 0
+    follow: bool = true
+    tool: Tool = .Compare
+    brush: f32 = 14.0
+    look: Look = Look {}
+    drag: Drag = .None
+    pointer: Option<At> = .None
+    /// The brush trail in page pixels, shown until the cleaned page arrives.
+    trail: Vec<(f32, f32)> = []
+    /// Points per page pixel while the trail was drawn.
+    trail_scale: f32 = 1.0
+    menu: Menu = .Closed
+    note: Note = .None
+    ask: Ask = .Nothing
+    /// Set when a file dialog must open; true for a folder.
+    pick: Option<bool> = .None
+    picking: bool = false
+    quit: bool = false
+    /// Opened libraries, as the worker counts them.
+    set: u64 = 0
+    /// Jobs sent to the worker, and how many it had done when it was last idle.
+    sent: u64 = 0
+    done: u64 = 0
+    /// Brush strokes made, and how many of them the last finished save holds.
+    edits: u64 = 0
+    saving_edits: u64 = 0
+    saved_edits: u64 = 0
+}
+
+priv fn gray(v: u8) -> ui.Color { ui.Color.srgb(v, v, v, 1.0) }
+
+/// Blood red, the only accent: the action button, the selected page and the drag line.
+priv fn accent() -> ui.Color { ui.Color.srgb(220, 31, 58, 1.0) }
+
+priv fn small(v: u8) -> ui.Style { ui.Style { color: .Some(gray(v)), font: ui.Font { size_pt: 13.0 } } }
+
+priv fn action(mut v: ui.View<Msg>, key: str, label: str, ready: bool, msg: Msg) {
+    v.button_box(key, label, .Hug, .Fixed(28.0), v.style(ui.Style {
+        bg: .Some(accent()), hover_bg: .Some(ui.Color.srgb(236, 50, 76, 1.0)), pressed_bg: .Some(ui.Color.srgb(184, 22, 46, 1.0))
+        color: .Some(gray(255)), radius: 6.0, pad: ui.Insets.xy(14.0, 0.0), opacity: if ready { 1.0 } else { 0.4 }, animate: true
+        font: ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, align: .Center }
+    }), msg)
+}
+
+priv fn plain(mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
+    v.button_box(key, label, .Hug, .Fixed(28.0), v.style(ui.Style {
+        bg: .Some(gray(48)), hover_bg: .Some(gray(60)), pressed_bg: .Some(gray(40)), color: .Some(gray(232))
+        radius: 6.0, pad: ui.Insets.xy(11.0, 0.0), font: ui.Font { size_pt: 13.0, align: .Center }
+    }), msg)
+}
+
+/// Long file names keep their start.
+priv fn brief(name: str) -> str {
+    let n: u64 = 0
+    for i in 0..name.len() {
+        // A UTF-8 character starts at every byte that is not 10xxxxxx.
+        if name.byte(i) & 0xc0 == 0x80 { continue }
+        if n == 26 { return "${name[0..i]}…" }
+        n += 1
+    }
+    name.clone()
+}
+
+priv fn status(s: State) -> str {
+    match s.note {
+        .Saving { done, total } => return "${s.text.saving} ${done + 1} / ${total}"
+        .Saved { place } => return s.text.saved.replace("{}", brief(mangaclean.book.file_name(place)))
+        .Trouble(p) => return s.text.problem(p)
+        .None => {}
+    }
+    if s.current >= s.sheets.len() { return "" }
+    let h = s.sheets[s.current]
+    if h.problem is .Some(p) { return s.text.problem(p) }
+    if h.cleaned.is_none() { s.text.cleaning.clone() } else { "" }
+}
+
+priv fn keys(mut v: ui.View<Msg>, w: f32, h: f32) {
+    v.key(.Right, ui.Mods {}, .Next)
+    v.key(.Left, ui.Mods {}, .Back)
+    v.key(.Down, ui.Mods {}, .Next)
+    v.key(.Up, ui.Mods {}, .Back)
+    v.key(.Escape, ui.Mods {}, .CloseMenu)
+    v.key(ui.KeyIn.Char { ch: 'v' }, ui.Mods {}, .Use(.Compare))
+    v.key(ui.KeyIn.Char { ch: 'e' }, ui.Mods {}, .Use(.Erase))
+    v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods {}, .Use(.Restore))
+    v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)
+    v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Pick(false))
+    v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
+    v.key(ui.KeyIn.Char { ch: '=' }, ui.Mods { cmd: true }, .Zoom { by: 1.25, w, h })
+    v.key(ui.KeyIn.Char { ch: '-' }, ui.Mods { cmd: true }, .Zoom { by: 0.8, w, h })
+    v.key(ui.KeyIn.Char { ch: '0' }, ui.Mods { cmd: true }, .Zoom { by: 0.0, w, h })
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let some = !s.sheets.is_empty()
+    let w = std.num.max(v.width() - (if some { RAIL } else { 0.0 }), 80.0)
+    let h = std.num.max(v.height() - BAR, 80.0)
+    keys(mut v, w, h)
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(gray(24)) }) }) { mut v =>
+        v.col("main", ui.Box { h: .Fill }) { mut v =>
+            toolbar(s, mut v, w, h)
+            v.row("body", ui.Box { h: .Fill }) { mut v =>
+                if some {
+                    rail(s, mut v, h)
+                    desk(s, mut v, w, h)
+                } else {
+                    v.col("start", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+                        v.text("hint", s.text.start, v.style(ui.Style { color: .Some(gray(170)), font: ui.Font { size_pt: 15.0, align: .Center } }))
+                        v.row("choices", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                            action(mut v, "files", s.text.open_files, true, .Pick(false))
+                            plain(mut v, "folder", s.text.open_folder, .Pick(true))
+                        }
+                    }
+                }
+            }
+        }
+        if s.menu != .Closed {
+            v.rect("away", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_click(.CloseMenu)
+            v.row("menus", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: 14.0, top: BAR - 4.0, right: 14.0, bottom: 0.0 } }) }) { mut v =>
+                if s.menu == .Language { v.space() }
+                v.col("menu", ui.Box { w: .Fixed(180.0) }) { mut v =>
+                    if s.menu == .Open {
+                        ui.kit.menu(mut v, "open", [s.text.open_files.clone(), s.text.open_folder.clone()], .Dark, |i| Msg.Pick(i == 1))
+                    } else {
+                        ui.kit.menu(mut v, "language", [l.strings().name.clone() for l in mangaclean.lang.ALL], .Dark, |i| Msg.Language(i))
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn toolbar(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 10.0, style: v.style(ui.Style { bg: .Some(gray(32)), pad: ui.Insets.xy(14.0, 0.0) }) }) { mut v =>
+        if !(s.ask is .Nothing) {
+            v.text("lost", s.text.edits_lost, v.style(small(232)))
+            v.space()
+            plain(mut v, "cancel", s.text.cancel, .Cancel)
+            action(mut v, "discard", s.text.go_on, true, .Discard)
+            return
+        }
+        let some = !s.sheets.is_empty()
+        if some {
+            plain(mut v, "open", s.text.open, .Menu(0))
+            v.text("name", brief(s.sheets[s.current].name), v.style(small(232)))
+            v.text("count", "${s.current + 1} / ${s.sheets.len()}", v.style(small(150)))
+        }
+        v.space()
+        v.text("status", status(s), v.style(small(150)))
+        if some {
+            if s.tool != .Compare {
+                ui.kit.slider(mut v, "size", "", s.brush, ui.kit.SliderSpec { min: 4.0, max: 60.0, width: 90.0 }, .Dark, |x| Msg.Size(x))
+            }
+            let tool: u64 = match s.tool { .Compare => 0, .Erase => 1, .Restore => 2 }
+            ui.kit.segments(mut v, "tool", [s.text.compare.clone(), s.text.erase.clone(), s.text.restore.clone()], tool, 264.0, .Dark, |i| Msg.Use(if i == 0 { .Compare } else if i == 1 { .Erase } else { .Restore }))
+            plain(mut v, "out", "−", .Zoom { by: 0.8, w, h })
+            plain(mut v, "in", "+", .Zoom { by: 1.25, w, h })
+        }
+        plain(mut v, "language", std.text.ascii_upper_str(s.text.code), .Menu(1))
+        if some { action(mut v, "save", s.text.save, !(s.note is .Saving { .. }), .Save) }
+    }
+}
+
+priv fn thumb_height(p: Sheet) -> f32 { std.num.clamp(if p.thumb.is_none() { 84.0 } else { THUMB * p.h / p.w }, 20.0, 150.0) }
+
+/// Space a page takes in the list: its image, border, padding and the gap below.
+priv fn row_height(p: Sheet) -> f32 { thumb_height(p) + 22.0 }
+
+/// The earliest page the list may start at so that page `last` still ends within `h`.
+priv fn start_for(sheets: Vec<Sheet>, last: u64, h: f32) -> u64 {
+    let left = h - 14.0 - row_height(sheets[last])
+    let i = last
+    while i > 0 && left >= row_height(sheets[i - 1]) { i -= 1; left -= row_height(sheets[i]) }
+    i
+}
+
+/// Only the visible pages are drawn. `ui` can't scroll a list from code yet, so the list scrolls itself.
+priv fn rail(s: State, mut v: ui.View<Msg>, h: f32) {
+    let most = start_for(s.sheets, s.sheets.len() - 1, h)
+    let first = std.num.min(s.first, most)
+    if s.follow { first = std.num.clamp(first, start_for(s.sheets, s.current, h), s.current) }
+    v.col("rail", ui.Box { w: .Fixed(RAIL), h: .Fixed(h), gap: 10.0, style: v.style(ui.Style { bg: .Some(gray(28)), pad: ui.Insets.xy(10.0, 12.0), clip_children: true }) }) { mut v =>
+        let y: f32 = 0.0
+        for i in first..s.sheets.len() {
+            if y > h { break }
+            let p = s.sheets[i]
+            y += row_height(p)
+            let selected = i == s.current
+            let size = ui.Size { w: THUMB, h: thumb_height(p) }
+            v.col_ix(i, ui.Box { w: .Hug, style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0), radius: 5.0, border_w: 2.0
+                border: .Some(if selected { accent() } else { ui.Color.clear() })
+                opacity: if selected { 1.0 } else { 0.62 }, hover_opacity: .Some(1.0), animate: true
+            }) }) { mut v =>
+                v.on_click(.Select(i))
+                if p.thumb.is_none() {
+                    v.rect("empty", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style { bg: .Some(gray(44)) }) })
+                } else {
+                    v.image("thumb", size, p.thumb)
+                }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move e| match e.kind {
+        .Wheel { dy, .. } => if dy > 0.0 && first < most { .Send(Msg.Roll(first + 1)) } else if dy < 0.0 && first > 0 { .Send(Msg.Roll(first - 1)) } else { .Take }
+        _ => .Pass
+    })
+}
+
+priv fn desk(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let p = s.sheets[s.current]
+    let f = s.look.frame(p.w, p.h, w, h)
+    let still = !(s.drag is .None)
+    v.stack("desk", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if p.original.is_none() { return }
+        let goal = if s.tool == .Compare { p.line } else { 0.0 }
+        let shown = if still { goal } else { v.spring("line${s.set}-${s.current}", goal, motion.SETTLE) }
+        let part = std.num.clamp(shown, 0.0, 1.0)
+        v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            // Laid out at the fitted size and enlarged about the anchor that puts it at `f`.
+            let size = ui.Size { w: p.w * f.scale / s.look.zoom, h: p.h * f.scale / s.look.zoom }
+            let more = 1.0 - s.look.zoom
+            v.stack("page", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: v.style(ui.Style {
+                scale: s.look.zoom
+                anchor_x: if more < 0.0 { 0.5 + s.look.dx / (size.w * more) } else { 0.5 }
+                anchor_y: if more < 0.0 { 0.5 + s.look.dy / (size.h * more) } else { 0.5 }
+            }) }) { mut v =>
+                if p.cleaned.is_none() {
+                    v.image("original", size, p.original)
+                } else {
+                    v.image("cleaned", size, p.cleaned)
+                    v.row("curtain", ui.Box { w: .Fixed(size.w * part), h: .Fixed(size.h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        v.image("original", size, p.original)
+                    }
+                }
+            }
+        }
+        if s.tool == .Compare && !p.cleaned.is_none() { divider(mut v, f, p, part, w, h) }
+        for k in 0..s.trail.len() / TRAIL + 1 {
+            v.canvas("trail${k}", ui.Size { w, h }, |mut c, _t| {
+                let ink = if s.tool == .Restore { gray(150) } else { accent() }
+                for i in k * TRAIL..std.num.min((k + 1) * TRAIL, s.trail.len()) {
+                    let a = s.trail[if i == 0 { 0 } else { i - 1 }]
+                    let b = s.trail[i]
+                    let pa = ui.canvas.Pt { x: f.x + a.0 * f.scale, y: f.y + a.1 * f.scale }
+                    let pb = ui.canvas.Pt { x: f.x + b.0 * f.scale, y: f.y + b.1 * f.scale }
+                    // Lines end flat: they overlap a little at bends, and both ends of the trail get a disc.
+                    let d = std.num.max(ui.canvas.Pt.dist(pa, pb), 0.01)
+                    let ex = (pb.x - pa.x) / d * s.brush * 0.3
+                    let ey = (pb.y - pa.y) / d * s.brush * 0.3
+                    if i > 0 {
+                        let from = if i == 1 { pa } else { ui.canvas.Pt { x: pa.x - ex, y: pa.y - ey } }
+                        let to = if i + 1 == s.trail.len() { pb } else { ui.canvas.Pt { x: pb.x + ex, y: pb.y + ey } }
+                        c.line(from, to, ui.canvas.StrokeStyle { width: s.brush * 2.0, ink })
+                    }
+                    if i == 0 || i + 1 == s.trail.len() { c.ring(pb, s.brush * 0.5, 0.0, 6.2832, 1.0, ui.canvas.StrokeStyle { width: s.brush, ink }) }
+                }
+            })
+        }
+        v.canvas("glass", ui.Size { w, h }, |mut c, _t| {
+            if s.tool != .Compare && s.pointer is .Some(a) {
+                c.ring(ui.canvas.Pt { x: a.x, y: a.y }, s.brush, 0.0, 6.2832, 1.0, ui.canvas.StrokeStyle { width: 3.0, ink: gray(20) })
+                c.ring(ui.canvas.Pt { x: a.x, y: a.y }, s.brush, 0.0, 6.2832, 1.0, ui.canvas.StrokeStyle { width: 1.5, ink: gray(255) })
+            }
+        })
+        v.on_input { move e =>
+            let at = At { x: e.x, y: e.y, w, h }
+            match e.kind {
+                .Down { button, .. } => if button == .Right { .Pass } else { .Send(Msg.Down { at, pan: button == .Middle }) }
+                .Move => if s.tool == .Compare && s.drag is .None { .Pass } else { .Send(Msg.Move(at)) }
+                .Up { .. } => .Send(Msg.Up)
+                .Cancel => .Send(Msg.Up)
+                .Leave => .Send(Msg.Leave)
+                .Wheel { dx, dy, .. } => .Send(Msg.Wheel { at, dx, dy, zoom: e.mods.cmd || e.mods.ctrl })
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// The before/after line over the visible part of the page, with a grip in its middle.
+priv fn divider(mut v: ui.View<Msg>, f: Frame, p: Sheet, part: f32, w: f32, h: f32) {
+    let x = f.x + p.w * f.scale * part
+    if x < 0.0 || x > w { return }
+    let top = std.num.max(f.y, 0.0)
+    let tall = std.num.min(f.y + p.h * f.scale, h) - top
+    v.row("line", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: std.num.max(x - 1.0, 0.0), top, right: 0.0, bottom: 0.0 } }) }) { mut v =>
+        v.rect("stem", ui.Box { w: .Fixed(2.0), h: .Fixed(tall), style: v.style(ui.Style { bg: .Some(accent()) }) })
+    }
+    v.row("hold", ui.Box { style: v.style(ui.Style { pad: ui.Insets { left: std.num.max(x - GRIP / 2.0, 0.0), top: top + (tall - GRIP) / 2.0, right: 0.0, bottom: 0.0 } }) }) { mut v =>
+        v.rect("grip", ui.Box { w: .Fixed(GRIP), h: .Fixed(GRIP), style: v.style(ui.Style { bg: .Some(gray(255)), border_w: 4.0, border: .Some(accent()), radius: GRIP / 2.0 }) })
+    }
+}
+
+priv fn send(mut s: State, jobs: std.sync.Channel<Job>, move j: Job) {
+    if jobs.send(move j) is .Ok(_) { s.sent += 1 }
+}
+
+priv fn show(mut s: State, jobs: std.sync.Channel<Job>) {
+    let j = Job.Show { set: s.set, page: s.current, detail: s.look.zoom > 1.0 }
+    send(mut s, jobs, move j)
+}
+
+priv fn go(mut s: State, i: u64, jobs: std.sync.Channel<Job>) {
+    if i >= s.sheets.len() || i == s.current { return }
+    s.current = i
+    s.follow = true
+    s.look = Look {}
+    s.trail = []
+    s.drag = .None
+    if s.note is .Saved { .. } || s.note is .Trouble(_) { s.note = .None }
+    show(mut s, jobs)
+}
+
+priv fn open_paths(mut s: State, move paths: Vec<str>, jobs: std.sync.Channel<Job>) {
+    if paths.is_empty() { return }
+    if s.edits > s.saved_edits { s.ask = .Open(move paths) } else { send(mut s, jobs, .Open(move paths)) }
+}
+
+priv fn zoom(mut s: State, by: f32, at: At, jobs: std.sync.Channel<Job>) {
+    if s.sheets.is_empty() { return }
+    let p = s.sheets[s.current]
+    let was = s.look.zoom > 1.0
+    s.look = s.look.zoomed(by, at.x, at.y, p.w, p.h, at.w, at.h)
+    if (s.look.zoom > 1.0) != was { show(mut s, jobs) }
+}
+
+/// Moves whatever is being dragged to `at`.
+priv fn drag(mut s: State, at: At) {
+    let p = s.sheets[s.current]
+    let f = s.look.frame(p.w, p.h, at.w, at.h)
+    match s.drag {
+        .None => {}
+        .Line => s.sheets[s.current].line = std.num.clamp((at.x - f.x) / (p.w * f.scale), 0.0, 1.0)
+        .Pan { x, y } => {
+            s.look = Look { zoom: s.look.zoom, dx: s.look.dx + at.x - x, dy: s.look.dy + at.y - y }.held(p.w, p.h, at.w, at.h)
+            s.drag = .Pan { x: at.x, y: at.y }
+        }
+        .Brush => {
+            s.trail_scale = f.scale
+            let to = ((at.x - f.x) / f.scale, (at.y - f.y) / f.scale)
+            let far = s.trail.is_empty()
+            if !far {
+                let a = s.trail[s.trail.len() - 1]
+                let d = ((to.0 - a.0) * (to.0 - a.0) + (to.1 - a.1) * (to.1 - a.1)).sqrt() * f.scale
+                far = d >= 2.0
+            }
+            if far { s.trail.push(to) }
+        }
+    }
+}
+
+priv fn update(mut s: State, m: Msg, jobs: std.sync.Channel<Job>) needs { std.sys.Env, std.sys.Fs } {
+    match m {
+        .Select(i) => go(mut s, i, jobs)
+        .Next => go(mut s, s.current + 1, jobs)
+        .Back => if s.current > 0 { go(mut s, s.current - 1, jobs) }
+        .Tick => {}
+        .Roll(i) => { s.first = i; s.follow = false }
+        .Save => if !s.sheets.is_empty() && !(s.note is .Saving { .. }) {
+            s.note = .Saving { done: 0, total: s.sheets.len() }
+            s.saving_edits = s.edits
+            send(mut s, jobs, .Save)
+        }
+        .Undo => if s.drag is .None && !s.sheets.is_empty() {
+            let j = Job.Undo { set: s.set, page: s.current }
+            s.edits += 1
+            send(mut s, jobs, move j)
+        }
+        .Menu(i) => s.menu = if i == 0 { .Open } else { .Language }
+        .CloseMenu => s.menu = .Closed
+        .Pick(folder) => { s.menu = .Closed; if !s.picking { s.pick = .Some(folder) } }
+        .Language(i) => {
+            s.menu = .Closed
+            s.lang = mangaclean.lang.ALL[i]
+            s.text = s.lang.strings()
+            let _ = s.lang.remember()
+        }
+        .Discard => {
+            s.saved_edits = s.edits
+            match std.mem.replace(mut s.ask, .Nothing) {
+                .Open(paths) => send(mut s, jobs, .Open(move paths))
+                .Close => s.quit = true
+                .Nothing => {}
+            }
+        }
+        .Cancel => s.ask = .Nothing
+        .Close => if s.edits > s.saved_edits { s.ask = .Close } else { s.quit = true }
+        .Use(t) => { s.tool = t; s.trail = [] }
+        .Size(r) => s.brush = r
+        .Zoom { by, w, h } => zoom(mut s, by, At { x: w * 0.5, y: h * 0.5, w, h }, jobs)
+        .Down { at, pan } => {
+            let ready = !s.sheets.is_empty() && !s.sheets[s.current].cleaned.is_none()
+            s.trail = []
+            s.drag = if pan { .Pan { x: at.x, y: at.y } } else if !ready { .None } else if s.tool == .Compare { .Line } else { .Brush }
+            drag(mut s, at)
+        }
+        .Move(at) => { s.pointer = .Some(at); if !s.sheets.is_empty() { drag(mut s, at) } }
+        .Up => {
+            if s.drag is .Brush && !s.trail.is_empty() {
+                let stroke = mangaclean.engine.Stroke { erase: s.tool == .Erase, radius: s.brush / s.trail_scale, points: s.trail.clone() }
+                let j = Job.Stroke { set: s.set, page: s.current, stroke: move stroke }
+                s.edits += 1
+                send(mut s, jobs, move j)
+            }
+            s.drag = .None
+        }
+        .Leave => s.pointer = .None
+        .Wheel { at, dx, dy, zoom: closer } => if closer {
+            zoom(mut s, (0.0 - std.num.clamp(dy, -60.0, 60.0) * 0.006).exp(), at, jobs)
+        } else if !s.sheets.is_empty() {
+            let p = s.sheets[s.current]
+            s.look = Look { zoom: s.look.zoom, dx: s.look.dx - dx, dy: s.look.dy - dy }.held(p.w, p.h, at.w, at.h)
+        }
+    }
+}
+
+/// Shows what the worker reports.
+priv fn receive(mut s: State, move n: News, mut sh: ui.Window) needs { ui.WindowHost } {
+    match move n {
+        .Opened { names } => {
+            for p in s.sheets { for id in [p.original, p.cleaned, p.thumb] { if !id.is_none() { sh.release_image(id) } } }
+            s.sheets = [Sheet { name: name.clone() } for name in names]
+            s.current = 0
+            s.first = 0
+            s.follow = true
+            s.set += 1
+            s.look = Look {}
+            s.trail = []
+            s.note = .None
+            s.edits = 0
+            s.saved_edits = 0
+        }
+        .Thumb { page, w, h, thumb } => {
+            s.sheets[page].w = w.to_f32()
+            s.sheets[page].h = h.to_f32()
+            s.sheets[page].thumb = sh.upload_image(thumb.pixels, thumb.w.to_u64(), thumb.h.to_u64())
+        }
+        .Original { page, screen } => s.sheets[page].original = put(mut sh, s.sheets[page].original, screen)
+        .Cleaned { page, screen } => {
+            if s.sheets[page].cleaned.is_none() { s.sheets[page].line = 0.0 }
+            s.sheets[page].cleaned = put(mut sh, s.sheets[page].cleaned, screen)
+            if page == s.current && !(s.drag is .Brush) { s.trail = [] }
+        }
+        .Far { page } => {
+            for id in [s.sheets[page].original, s.sheets[page].cleaned] { if !id.is_none() { sh.release_image(id) } }
+            s.sheets[page].original = ui.ImageId.none()
+            s.sheets[page].cleaned = ui.ImageId.none()
+        }
+        .Failed { page, problem } => s.sheets[page].problem = .Some(move problem)
+        .Saving { done, total } => s.note = .Saving { done, total }
+        .Saved { place } => { s.note = .Saved { place }; s.saved_edits = s.saving_edits }
+        .Trouble(p) => s.note = .Trouble(move p)
+        .Idle { jobs } => s.done = jobs
+    }
+}
+
+priv fn put(mut sh: ui.Window, old: ui.ImageId, g: image.Image) -> ui.ImageId needs { ui.WindowHost } {
+    if old.is_none() { return sh.upload_image(g.pixels, g.w.to_u64(), g.h.to_u64()) }
+    sh.replace_image(old, g.pixels, g.w.to_u64(), g.h.to_u64())
+}
+
+/// Opens the window, with the files, folders and books in `paths` when there are any. Returns false
+/// when the window can't be opened.
+pub fn open(net: mangaclean.engine.Network, paths: Vec<str>, lang: mangaclean.lang.Lang) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    let opened = true
+    scope {
+        let worker = fork { work(net, jobs, news) }
+        let dialog: Option<std.sys.IoChild> = .None
+        let s = State { lang, text: lang.strings() }
+        open_paths(mut s, paths.clone(), jobs)
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let first = true
+        while r.next(mut s, { s, mut sh =>
+            sh.window(ui.app.MAIN, s.text.title, 1100.0, 800.0)
+            sh.on_close(.Close)
+            if s.sent != s.done || s.picking { sh.every("tick", std.time.millis(30), .Tick) }
+        }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut _c => update(mut s, m, jobs) }) {
+            if first && !r.is_open(ui.app.MAIN) { opened = false; break }
+            first = false
+            if s.quit { break }
+            if s.pick.take() is .Some(folder) {
+                match try native(folder) {
+                    .Ok(.Some(chosen)) => open_paths(mut s, move chosen, jobs)
+                    .Ok(.None) => match try helper(folder) {
+                        .Ok(d) => { hold(mut dialog, move d); s.picking = true }
+                        .Err(p) => s.note = .Trouble(move p)
+                    }
+                    .Err(p) => s.note = .Trouble(move p)
+                }
+                r.invalidate(ui.app.MAIN)
+            }
+            if dialog.take() is .Some(d) {
+                match answer(move d) {
+                    .Ok(chosen) => { s.picking = false; open_paths(mut s, move chosen, jobs); r.invalidate(ui.app.MAIN) }
+                    .Err(d) => hold(mut dialog, move d)
+                }
+            }
+            while news.try_recv() is .Ok(n) {
+                let _ = r.with_window(ui.app.MAIN) { mut sh => receive(mut s, move n, mut sh) }
+                r.invalidate(ui.app.MAIN)
+            }
+        }
+        match move dialog { .Some(d) => std.sys.IoChild.abort(move d), .None => {} }
+        let _ = jobs.send(.Stop)
+        let _ = std.tasks.Task.join(move worker)
+    }
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move jobs)
+    opened
+}
