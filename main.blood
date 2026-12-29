@@ -1,7 +1,7 @@
 namespace inkleech
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.Host.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.Host.Live, inkleech.app.Console } {
         let args = std.os.args()
         let lang = inkleech.lang.Lang.preferred()
         let model: Option<str> = .None
@@ -20,13 +20,14 @@ pub fn main() -> u8 {
             if !known || (args.len() > 0 && args[0].starts_with("--")) { fail inkleech.lang.Problem.Usage }
             let models = inkleech.engine.Models { find: open_model(model ?? beside(FIND))?, fill: open_fill(beside(FILL))? }
             if args.len() > 0 && args[0] == "clean" {
+                inkleech.app.use_terminal()
                 if args.len() < 2 { fail inkleech.lang.Problem.Usage }
                 clean(models, args.slice(1, args.len()), lang.strings())?
             } else if !inkleech.app.open(models, args, lang) {
                 fail inkleech.lang.Problem.NoWindow
             }
             0
-        } catch { p => { std.sys.Stdio.eprintln(lang.strings().problem(p)); 1 } }
+        } catch { p => { inkleech.app.use_terminal(); std.sys.Stdio.eprintln(lang.strings().problem(p)); 1 } }
     }
 }
 

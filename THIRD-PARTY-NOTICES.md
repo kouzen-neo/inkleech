@@ -23,10 +23,18 @@ The program is built with Blood, its standard library and its packages `image`, 
 
 ## wgpu-native: MIT License or Apache License 2.0
 
-The window is drawn with this library. It is not in this repository, but builds load it.
+The Linux window is drawn with this library. It is not in this repository, but the AppImage holds it. The
+text of the Apache License 2.0 is in [LICENSE-HAYAI.txt](LICENSE-HAYAI.txt).
 
 - By the gfx-rs developers
 - Source: <https://github.com/gfx-rs/wgpu-native>
+
+## libxkbcommon and libxcb-randr: MIT and X11 licenses
+
+Only the AppImage holds these two libraries, taken from Debian. Their license texts are inside it, in
+`usr/share/doc`.
+
+- Sources: <https://xkbcommon.org> and <https://xcb.freedesktop.org>
 
 ## Manga page in the README
 

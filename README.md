@@ -66,6 +66,8 @@ blood build --opt 3 inkleech.main -o inkleech
 ./inkleech
 ```
 
+`Actions` > `Build` > `Run workflow` on GitHub builds a Windows program and a Linux AppImage the same way.
+
 The program needs the `model` folder and `MODEL-LICENSE.md` beside itself or in the current folder, so
 keep them together when you move it.
 

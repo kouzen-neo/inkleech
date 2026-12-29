@@ -1,0 +1,106 @@
+# Builds the Windows program and the Linux AppImage. Download them from the page of a run, under Artifacts.
+# Starts by hand (Actions, Build, Run workflow), for a version tag, and when this file changes.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths: ['.github/workflows/build.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 30
+    env:
+      BLOOD_CC: clang-19
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install the tools
+        run: tools/setup-debian.sh
+      - name: Check and test
+        run: blood check && blood lint && blood test
+      - name: Build
+        run: |
+          blood build --opt 3 inkleech.main -o inkleech
+          tools/appimage.sh Inkleech-linux-x86_64.AppImage
+      - name: Try the AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          mkdir /tmp/try && cp assets/before.jpg /tmp/try/
+          app=$PWD/Inkleech-linux-x86_64.AppImage
+          cd /tmp/try && "$app" clean before.jpg && test -s cleaned/before.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Inkleech-linux-x86_64
+          path: Inkleech-linux-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Windows program
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Blood
+        run: |
+          Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 3 -OutFile "$env:RUNNER_TEMP\install.ps1" https://raw.githubusercontent.com/anomalyco/blood/v0.0.26/tools/install/install.ps1
+          & "$env:RUNNER_TEMP\install.ps1" -Version 0.0.26
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+      - name: Check and test
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          blood check
+          blood test
+      - name: Build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory dist\Inkleech\model | Out-Null
+          blood build --opt 3 inkleech.main -o dist\Inkleech\inkleech.exe
+          Copy-Item LICENSE, LICENSE-HAYAI.txt, MODEL-LICENSE.md, THIRD-PARTY-NOTICES.md dist\Inkleech
+          Copy-Item model\small.mtc.locked, model\hayai.mtc dist\Inkleech\model
+          Get-ChildItem -Recurse dist\Inkleech | Select-Object Name, Length
+      - name: Try the program
+        run: |
+          $try = New-Item -ItemType Directory "$env:RUNNER_TEMP\try"
+          Copy-Item assets\before.jpg $try
+          $exe = Resolve-Path dist\Inkleech\inkleech.exe
+          $p = Start-Process $exe 'clean', "$try\before.jpg" -Wait -PassThru -RedirectStandardError "$try\log.txt"
+          Get-Content "$try\log.txt"
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "$try\cleaned\before.png")) { throw 'Cleaning failed' }
+          $p = Start-Process $exe "$try\before.jpg" -PassThru
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $shot.Save("$PWD\window.png")
+          if ($p.HasExited) { throw "The window closed with code $($p.ExitCode)" }
+          Stop-Process $p
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Inkleech-windows-x86_64
+          path: dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: Windows screenshot
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 7

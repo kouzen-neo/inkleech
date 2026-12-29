@@ -2,5 +2,18 @@ Package {
     name: "inkleech"
     version: "0.1.0"
     entry: "inkleech.main"
+    windows: Windows {
+        icon: "assets/inkleech.ico"
+        product: "Inkleech"
+        description: "Inkleech"
+        company: "kouzen-neo"
+        copyright: "Copyright (c) 2026 kouzen-neo"
+    }
+    // A window program on Windows, so that no terminal opens beside it. `inkleech.app.use_terminal`
+    // finds the terminal it was started from.
+    ffi: Ffi {
+        symbols: ["AttachConsole", "GetStdHandle"]
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
     deps: [Dep { name: "image", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "motion", source: .Blood }, Dep { name: "zip", source: .Blood }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }]
 }

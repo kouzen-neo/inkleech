@@ -14,3 +14,6 @@ model/*
 !model/small.mtc.locked
 !model/hayai.mtc
 __pycache__/
+/dist/
+*.AppImage
+/window.png
