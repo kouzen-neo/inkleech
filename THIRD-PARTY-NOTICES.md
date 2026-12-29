@@ -36,8 +36,16 @@ Only the AppImage holds these two libraries, taken from Debian. Their license te
 
 - Sources: <https://xkbcommon.org> and <https://xcb.freedesktop.org>
 
+## Pepper&Carrot: Creative Commons Attribution 4.0
+
+`assets/demo.gif` and `assets/social-preview.png` show panels from episode 21 of this comic, cropped and
+with the text removed.
+
+- By David Revoy
+- License: <https://creativecommons.org/licenses/by/4.0/>
+- Source: <https://www.peppercarrot.com>
+
 ## Manga page in the README
 
-`assets/screenshot.png`, `assets/before.jpg` and `assets/after.jpg` show a page from a Super Sonico manga,
-with its text removed in part or in full. The page belongs to its rights holders and is not covered by
-the licenses of this repository.
+`assets/before.jpg` and `assets/after.jpg` show a page from a Super Sonico manga, in the second one with its
+text removed. The page belongs to its rights holders and is not covered by the licenses of this repository.

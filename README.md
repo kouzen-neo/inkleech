@@ -1,26 +1,23 @@
 <div align="center">
 
-<img src="assets/logo.svg" alt="" width="112">
+<img src="assets/logo.svg" alt="" width="88">
 
 # Inkleech
 
 **Removes the text from manga and comic pages, on your own computer.**
 
-[Download](#download) · [Use](#use) · [Build](#build) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [License](#license)
+A small native desktop app written in [Blood](https://github.com/anomalyco/blood).<br>
+No account, no upload, no Python, and no fast graphics card needed.
 
-<img src="assets/screenshot.png" alt="A manga page in the app. Left of a red line the page has its text, right of it the text is gone." width="820">
+**[Download for Windows and Linux](https://github.com/kouzen-neo/inkleech/releases/latest)**
 
-| Before | After |
-|:---:|:---:|
-| <img src="assets/before.jpg" alt="The manga page with its text." width="400"> | <img src="assets/after.jpg" alt="The same page after Inkleech, with empty speech bubbles." width="400"> |
+[Use](#use) · [Build](#build) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [License](#license)
 
-<sub>Page from a Super Sonico manga, © its rights holders. The result is straight from the app, without the brushes.</sub>
+<img src="assets/demo.gif" alt="A comic page in the app. A red line moves across it, and behind the line the text is gone." width="720">
+
+<sub>Art: <a href="https://www.peppercarrot.com">Pepper&amp;Carrot</a> by David Revoy, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, text removed.</sub>
 
 </div>
-
-Inkleech drains the lettering from a page and leaves the art. It is a small native desktop app written
-in [Blood](https://github.com/anomalyco/blood). No account, no upload, no Python. The models run on the
-processor, so a fast graphics card is not needed.
 
 - **Opens images, folders and CBZ books** and cleans every page by itself.
 - **Compare** a page with the original by dragging a line across it.
@@ -28,6 +25,16 @@ processor, so a fast graphics card is not needed.
 - **Never changes your files.** Images are saved to a `cleaned` folder beside them, a book as
   `NAME-cleaned.cbz`. Pages without text keep their original bytes.
 - **English and Indonesian**, and [easy to translate](CONTRIBUTING.md#add-a-language).
+
+<div align="center">
+
+| Before | After |
+|:---:|:---:|
+| <img src="assets/before.jpg" alt="The manga page with its text." width="280"> | <img src="assets/after.jpg" alt="The same page after Inkleech, with empty speech bubbles." width="280"> |
+
+<sub>Page from a Super Sonico manga, © its rights holders. The result is straight from the app, without the brushes.</sub>
+
+</div>
 
 > [!WARNING]
 > **This is an early version for x86-64, tested on Linux and only briefly on Windows.** Text in speech
