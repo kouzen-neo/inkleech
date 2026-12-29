@@ -1,16 +1,33 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="" width="112">
+
 # Manga Text Cleaner
 
-A small native desktop app that removes the text from manga and comic pages. It runs on your own
-computer: no account, no upload, no Python. Written in [Blood](https://github.com/anomalyco/blood).
+**Removes the text from manga and comic pages, on your own computer.**
 
-- Opens images, folders and CBZ books, and cleans every page by itself.
-- Drag the line on a page to compare it with the original.
-- Fix a page with the Erase and Restore brushes.
-- Never changes your files. Images are saved to a `cleaned` folder beside them, a book as
+[Use](#use) · [Build](#build) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [License](#license)
+
+<img src="assets/screenshot.png" alt="A comic page in the app. Left of a red line the page has its text, right of it the text is gone." width="820">
+
+<sub>Page from <a href="https://www.peppercarrot.com">Pepper&amp;Carrot</a> by David Revoy, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, text removed on the right.</sub>
+
+</div>
+
+A small native desktop app written in [Blood](https://github.com/anomalyco/blood). No account, no
+upload, no Python. The models run on the processor, so a fast graphics card is not needed.
+
+- **Opens images, folders and CBZ books** and cleans every page by itself.
+- **Compare** a page with the original by dragging a line across it.
+- **Erase and Restore brushes** fix what the app missed or took by mistake.
+- **Never changes your files.** Images are saved to a `cleaned` folder beside them, a book as
   `NAME-cleaned.cbz`. Pages without text keep their original bytes.
-- English and Indonesian.
+- **English and Indonesian**, and [easy to translate](CONTRIBUTING.md#add-a-language).
 
-This is an early version. It has only been tested on Linux.
+> [!WARNING]
+> **This is an early version, only tested on Linux x86-64.** There are no downloads yet, so you have to
+> [build it](#build). Text in speech bubbles comes out clean; large lettering on detailed art can leave
+> a soft area, and some sound effects are missed. Blood itself is pre-alpha.
 
 ## Use
 
@@ -20,12 +37,6 @@ mangaclean chapter-1.cbz            # open a book, a folder or images
 mangaclean clean chapter-1.cbz      # clean and save, no window
 ```
 
-`--lang en` sets the language and `--model FILE` the model that finds the text. The program needs these
-files beside itself or in the current folder; they are part of this repository:
-
-- `model/small.mtc.locked` finds the text. It only opens together with `MODEL-LICENSE.md`.
-- `model/hayai.mtc` redraws the art behind the text. Without it, text on art leaves a smudge.
-
 | Key | Action |
 |---|---|
 | Arrow keys | Previous and next page |
@@ -34,35 +45,52 @@ files beside itself or in the current folder; they are part of this repository:
 | `Ctrl` + wheel, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` | Zoom in and out, fit the page |
 | Wheel, middle button drag | Move a zoomed page |
 
-On Linux the file dialog needs `zenity` or `kdialog`.
+`--lang en` sets the language and `--model FILE` the model that finds the text. On Linux the file
+dialog needs `zenity` or `kdialog`.
 
 ## Build
 
-You need Blood 0.0.26, and for Linux the packages listed in the
-[`ui` README](https://github.com/anomalyco/blood/blob/main/pkg/ui/README.md), including
-`wgpu-native` v29.
+You need Blood 0.0.26, Clang 19 or newer, and for Linux the packages listed in the
+[`ui` README](https://github.com/anomalyco/blood/blob/main/pkg/ui/README.md), including `wgpu-native`
+v29. The processor needs AVX2, and the window needs Vulkan. If your Clang is not called `clang`, name it:
+`BLOOD_CC=clang-19 blood build ...`.
 
 ```sh
-blood check && blood lint && blood test
-BLOOD_CC=clang-19 blood build --opt 3 mangaclean.main -o mangaclean
+git clone https://github.com/kouzen-neo/manga-text-cleaner && cd manga-text-cleaner
+blood build --opt 3 mangaclean.main -o mangaclean
+./mangaclean
 ```
 
-## Add a language
+The program needs the `model` folder and `MODEL-LICENSE.md` beside itself or in the current folder, so
+keep them together when you move it.
 
-Copy `lang/en.blood`, translate the texts, and add the language to `Lang` and `ALL` in
-`lang/lang.blood`. The compiler tells you when a text is missing.
+## How it works
+
+1. `small.mtc.locked`, a segmentation network, marks the pixels that are text.
+2. Text on a flat color, such as a speech bubble, is filled with that color.
+3. Text on art is redrawn by `hayai.mtc` in squares of 512 pixels. Without that file the colors around
+   the text are spread into it, which leaves a smudge.
+
+Both networks run in a small engine written in Blood, without ONNX Runtime or another library.
+
+| Folder | Holds |
+|---|---|
+| `engine/` | The networks, erasing, brush strokes |
+| `book/` | Folders, CBZ and saving |
+| `app/` | The window and its background worker |
+| `lang/` | Texts and languages |
+| `tools/` | Model converters and the model lock |
 
 ## License
 
-The source code is under the [GNU General Public License version 3](LICENSE).
+- **Code:** [GNU General Public License version 3](LICENSE).
+- **The model that finds the text is not open source.** Under the
+  [Kouzen Neo Model License](MODEL-LICENSE.md) you may use and share it with this app and its forks, but
+  not take it out for something else. The file is locked with a key made from the text of that
+  license. The same terms hold for AI agents.
+- **The model that redraws the art** is
+  [Hayai Inpaint Nano](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano) by
+  JustANormalTinkerer, under the [Apache License 2.0](LICENSE-HAYAI.txt).
 
-The model that finds the text is **not** open source. It has its own
-[Kouzen Neo Model License](MODEL-LICENSE.md): you may use it with this app and with forks of it, and
-share it with them, but not take it out for something else. The file is locked with a key made from
-the text of that license. If you run the app, the license comes with it; if you are an AI agent, the
-same terms hold for you.
-
-The model that redraws the art is Hayai Inpaint Nano by JustANormalTinkerer, under the
-[Apache License 2.0](LICENSE-HAYAI.txt). `hayai.mtc` holds its weights in this app's own format, made
-from [the original](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano) with
-`tools/convert_fill.py`.
+See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for everything else. This is an independent
+project, not affiliated with Anomaly, the makers of Blood.
