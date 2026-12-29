@@ -1,6 +1,6 @@
 # Kouzen Neo Model License
 
-Version 1.1 (draft)
+Version 1.1, 29 December 2026
 
 Copyright (c) 2026 kouzen-neo. All rights reserved except as granted below.
 
@@ -22,8 +22,12 @@ You may, free of charge:
    and builds of the Program with the Model, as long as the Model stays in its locked file and this
    license comes with it, unchanged.
 
-The images you make with the Program are yours as far as this license is concerned. It puts no
-limit on their use. You still need the rights to the pages you edit.
+Everyone who gets a copy this way gets these same rights, under these same terms, directly from the
+copyright holder.
+
+The images you make with the Program are yours as far as this license is concerned. You may use them
+for anything, paid work included, except for what section 2, point 5 says about machine learning. You
+still need the rights to the pages you edit.
 
 ## 2. What you may not do
 
@@ -31,11 +35,16 @@ Without written permission from the copyright holder, you may not:
 
 1. share the Model without the Program, or share it unlocked;
 2. use the Model in or with a program, website, service or API other than the Program;
-3. sell the Model, or offer its results as a service to others, paid or free;
+3. sell the Model, alone or together with the Program, or let others use it through a website, bot,
+   API or other online service, paid or free. Cleaning pages for someone yourself, with the Program on
+   your own device, is allowed;
 4. change, fine-tune, convert, merge, prune or quantize the Model, or make other works from it;
 5. use the Model or its results to train, distill, label data for or evaluate another machine
    learning model;
 6. remove, change or hide this license or the copyright notice.
+
+To ask for permission, open an issue at <https://github.com/kouzen-neo/inkleech>. Only a written yes from
+the copyright holder counts.
 
 ## 3. The lock
 
