@@ -6,7 +6,7 @@
 
 **Removes the text from manga and comic pages, on your own computer.**
 
-[Use](#use) · [Build](#build) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [License](#license)
+[Download](#download) · [Use](#use) · [Build](#build) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [License](#license)
 
 <img src="assets/screenshot.png" alt="A manga page in the app. Left of a red line the page has its text, right of it the text is gone." width="820">
 
@@ -30,9 +30,19 @@ processor, so a fast graphics card is not needed.
 - **English and Indonesian**, and [easy to translate](CONTRIBUTING.md#add-a-language).
 
 > [!WARNING]
-> **This is an early version for x86-64, tested on Linux and only briefly on Windows.** There are no downloads yet, so you have to
-> [build it](#build). Text in speech bubbles comes out clean; large lettering on detailed art can leave
-> a soft area, and some sound effects are missed. Blood itself is pre-alpha.
+> **This is an early version for x86-64, tested on Linux and only briefly on Windows.** Text in speech
+> bubbles comes out clean; large lettering on detailed art can leave a soft area, and some sound effects
+> are missed. Blood itself is pre-alpha.
+
+## Download
+
+From the [latest release](https://github.com/kouzen-neo/inkleech/releases/latest):
+
+- **Windows 10 and 11:** `Inkleech-windows-x86_64.zip`. Extract all of it and start `inkleech.exe`. The
+  program is not signed, so Windows may warn before the first start.
+- **Linux:** `Inkleech-linux-x86_64.AppImage`. Make it executable and start it. It needs a Vulkan driver.
+
+The processor needs AVX2, which most computers since 2013 have.
 
 ## Use
 

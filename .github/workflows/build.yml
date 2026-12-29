@@ -1,13 +1,13 @@
 # Builds the Windows program and the Linux AppImage, and puts them in the draft release of the version in
-# package.blood. Only the owner sees a draft; publishing it is done by hand. A published release is never changed.
-# Starts by hand (Actions, Build, Run workflow), for a version tag, and when this file changes.
+# package.blood. Only the owner sees a draft; publishing it is done by hand. A published release is never
+# changed: then this only tests and builds. Raise the version in package.blood for a new draft.
+# Starts by hand (Actions, Build, Run workflow) and when this file changes.
 name: Build
 
 on:
   workflow_dispatch:
   push:
     branches: ['**']
-    tags: ['v*']
     paths: ['.github/workflows/build.yml']
 
 permissions:
@@ -36,7 +36,7 @@ jobs:
           case $state in
             none) gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Inkleech ${tag#v}" --notes-file .github/release.md ;;
             true) gh release edit "$tag" --draft --target "$GITHUB_SHA" ;;
-            *) echo "::error::$tag is already published. Raise the version in package.blood."; exit 1 ;;
+            false) echo "::notice::$tag is already published, so nothing is uploaded."; tag= ;;
           esac
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
@@ -66,6 +66,7 @@ jobs:
           app=$PWD/Inkleech-linux-x86_64.AppImage
           cd /tmp/try && "$app" clean before.jpg && test -s cleaned/before.png
       - name: Add it to the draft release
+        if: needs.draft.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -113,6 +114,7 @@ jobs:
           if ($p.HasExited) { throw "The window closed with code $($p.ExitCode)" }
           Stop-Process $p
       - name: Add it to the draft release
+        if: needs.draft.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
