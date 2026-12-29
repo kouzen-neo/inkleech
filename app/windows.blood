@@ -1,0 +1,38 @@
+namespace inkleech.app
+
+@repr(transparent)
+@derive(Copy)
+priv struct Handle { priv addr: u64 }
+
+priv const PARENT: u32 = 0xffff_ffff
+priv const STDERR: i32 = -12
+
+/// What the app asks of Windows itself.
+pub extern service Windows {
+    @target(os: "windows")
+    priv fn attach(pid: u32) -> i32 = "AttachConsole"
+    @target(os: "windows")
+    priv fn std_handle(which: i32) -> Option<Handle> = "GetStdHandle"
+    @target(os: "windows")
+    priv fn pick(folder: u32, types: [u8], mut out: [u8]) -> i64 = "inkleech_pick"
+}
+
+/// Windows: a window program has no terminal of its own, so messages go to the one it was started
+/// from, if any. Output that is already redirected stays where it is.
+pub fn use_terminal() needs { Windows } {
+    if !(std.os.target() is .Windows) { return }
+    if Windows.std_handle(STDERR) is .Some(h) && h.addr != 0 && h.addr != std.u64.MAX { return }
+    // Started from the desktop there is no terminal, and nothing to show the messages in.
+    let _ = Windows.attach(PARENT)
+}
+
+/// Room for thousands of paths.
+priv const PATHS: u64 = 1048576
+
+/// The Windows file dialog. Nothing is chosen when the user cancels.
+priv fn windows_dialog(folder: bool, types: str) -> Vec<str> needs { Windows } fails { inkleech.lang.Problem } {
+    let paths: Vec<u8> = Vec.filled(PATHS, 0)
+    let n = Windows.pick(if folder { 1 } else { 0 }, std.bytes.of_str(types).view_of(), mut paths.items.slice_mut(0, PATHS))
+    if n < 0 { fail inkleech.lang.Problem.NoPicker }
+    [l.clone() for l in std.text.from_utf8_lossy(paths.view_of()[0..n.to_u64()]).split("\n") if !l.is_empty()]
+}

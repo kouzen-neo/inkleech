@@ -15,7 +15,7 @@ The code of Inkleech is under the GNU General Public License version 3 (see
 ## Blood: MIT License
 
 The program is built with Blood, its standard library and its packages `image`, `ui`, `ui.app`,
-`ui.desktop`, `motion` and `zip`. Blood lists the works it contains in its own
+`motion` and `zip`. Blood lists the works it contains in its own
 [notices](https://github.com/anomalyco/blood/blob/main/THIRD-PARTY-NOTICES.md).
 
 - Copyright (c) 2026 Anomaly

@@ -1,7 +1,7 @@
 namespace inkleech
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.Host.Live, inkleech.app.Console } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, inkleech.app.Windows } {
         let args = std.os.args()
         let lang = inkleech.lang.Lang.preferred()
         let model: Option<str> = .None
