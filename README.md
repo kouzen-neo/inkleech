@@ -30,7 +30,7 @@ processor, so a fast graphics card is not needed.
 - **English and Indonesian**, and [easy to translate](CONTRIBUTING.md#add-a-language).
 
 > [!WARNING]
-> **This is an early version, only tested on Linux x86-64.** There are no downloads yet, so you have to
+> **This is an early version for x86-64, tested on Linux and only briefly on Windows.** There are no downloads yet, so you have to
 > [build it](#build). Text in speech bubbles comes out clean; large lettering on detailed art can leave
 > a soft area, and some sound effects are missed. Blood itself is pre-alpha.
 
@@ -66,7 +66,11 @@ blood build --opt 3 inkleech.main -o inkleech
 ./inkleech
 ```
 
-`Actions` > `Build` > `Run workflow` on GitHub builds a Windows program and a Linux AppImage the same way.
+On Windows 10 and 11, Blood needs Clang and the Visual Studio Build Tools, see its
+[Windows guide](https://github.com/anomalyco/blood/blob/main/docs/windows-bootstrap.md).
+
+`Actions` > `Build` > `Run workflow` on GitHub builds a Windows program and a Linux AppImage and puts them in
+a draft release.
 
 The program needs the `model` folder and `MODEL-LICENSE.md` beside itself or in the current folder, so
 keep them together when you move it.
