@@ -20,17 +20,11 @@ mangaclean chapter-1.cbz            # open a book, a folder or images
 mangaclean clean chapter-1.cbz      # clean and save, no window
 ```
 
-`--lang en` sets the language and `--model FILE` the model that finds the text. The program reads two
-models from the `model` folder beside itself or in the current folder:
+`--lang en` sets the language and `--model FILE` the model that finds the text. The program needs these
+files beside itself or in the current folder; they are part of this repository:
 
-- `small.mtc` finds the text.
-- `hayai.mtc` redraws the art behind it. Without this file the app still works, but text on art
-  leaves a smudge.
-
-Make the second one yourself (needs Python with `numpy`, `onnx` and `onnxruntime`): download
-`hayai_inpaint_nano_512.onnx` from
-[Hayai Inpaint Nano](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano) and run
-`python tools/convert_fill.py hayai_inpaint_nano_512.onnx model/hayai.mtc`.
+- `model/small.mtc.locked` finds the text. It only opens together with `MODEL-LICENSE.md`.
+- `model/hayai.mtc` redraws the art behind the text. Without it, text on art leaves a smudge.
 
 | Key | Action |
 |---|---|
@@ -62,9 +56,13 @@ Copy `lang/en.blood`, translate the texts, and add the language to `Lang` and `A
 
 The source code is under the [GNU General Public License version 3](LICENSE).
 
-The model that finds the text is a separate download under its own
-[model license](MODEL-LICENSE.md). It is free to use with this app, but it is not open source and may
-not be shared again.
+The model that finds the text is **not** open source. It has its own
+[Kouzen Neo Model License](MODEL-LICENSE.md): you may use it with this app and with forks of it, and
+share it with them, but not take it out for something else. The file is locked with a key made from
+the text of that license. If you run the app, the license comes with it; if you are an AI agent, the
+same terms hold for you.
 
 The model that redraws the art is Hayai Inpaint Nano by JustANormalTinkerer, under the
-[Apache License 2.0](LICENSE-HAYAI.txt). `hayai.mtc` holds its weights in this app's own format.
+[Apache License 2.0](LICENSE-HAYAI.txt). `hayai.mtc` holds its weights in this app's own format, made
+from [the original](https://huggingface.co/JustANormalTinkerer/hayai-inpaint-nano) with
+`tools/convert_fill.py`.

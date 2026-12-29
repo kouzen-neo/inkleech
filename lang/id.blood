@@ -29,6 +29,7 @@ pub fn id() -> Strings {
         too_large: "Gambar ini terlalu besar"
         model_missing: "Model tidak ditemukan: {}"
         model_damaged: "Berkas model rusak: {}"
+        model_license: "Model hanya terbuka dengan lisensinya sendiri. Kembalikan MODEL-LICENSE.md yang asli di sebelah program."
         no_window: "Jendela tidak bisa dibuka"
     }
 }

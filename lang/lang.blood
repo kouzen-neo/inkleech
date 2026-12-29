@@ -28,6 +28,7 @@ pub struct Strings {
     pub too_large: str
     pub model_missing: str
     pub model_damaged: str
+    pub model_license: str
     pub no_window: str
     pub not_a_book: str
     pub no_pages: str
@@ -46,6 +47,8 @@ pub enum Problem {
     TooLarge
     ModelMissing(str)
     ModelDamaged(str)
+    /// The model license is missing or not the one that belongs to the model.
+    ModelLicense
     NoWindow
     NotABook(str)
     NoPages(str)
@@ -113,6 +116,7 @@ pub fn Strings.problem(s: Strings, p: Problem) -> str {
         .TooLarge => s.too_large.clone()
         .ModelMissing(path) => s.model_missing.replace("{}", path)
         .ModelDamaged(path) => s.model_damaged.replace("{}", path)
+        .ModelLicense => s.model_license.clone()
         .NoWindow => s.no_window.clone()
         .NotABook(path) => s.not_a_book.replace("{}", path)
         .NoPages(path) => s.no_pages.replace("{}", path)

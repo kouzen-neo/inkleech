@@ -29,6 +29,7 @@ pub fn en() -> Strings {
         too_large: "This image is too large"
         model_missing: "Model not found: {}"
         model_damaged: "The model file is damaged: {}"
+        model_license: "The model only opens with its own license. Put the original MODEL-LICENSE.md back beside the program."
         no_window: "Can't open a window"
     }
 }

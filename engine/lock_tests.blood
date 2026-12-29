@@ -1,0 +1,11 @@
+namespace mangaclean.engine
+
+test "a locked model opens with its license only" {
+    let model: Vec<u8> = std.bytes.of_str("MTC1 weights")
+    let file = lock_with_license(model, "Terms\nNo reuse\n")
+    assert is_locked(file) && !is_locked(model)
+    assert open_kouzen_neo_licensed_model(file, "Terms\nNo reuse\n") == .Some(model.clone())
+    assert open_kouzen_neo_licensed_model(file, "Terms\r\nNo reuse\r\n") == .Some(model.clone())
+    assert open_kouzen_neo_licensed_model(file, "Terms\nReuse\n").is_none()
+    assert open_kouzen_neo_licensed_model(file, "").is_none()
+}

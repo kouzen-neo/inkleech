@@ -30,7 +30,7 @@ pub fn main() -> u8 {
     }
 }
 
-priv const FIND: str = "model/small.mtc"
+priv const FIND: str = "model/small.mtc.locked"
 priv const FILL: str = "model/hayai.mtc"
 
 /// A model file beside the program, or in the current folder.
@@ -41,13 +41,18 @@ priv fn beside(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
     if there { path } else { name.clone() }
 }
 
-priv fn open_model(path: str) -> mangaclean.engine.Network needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+priv fn open_model(path: str) -> mangaclean.engine.Network needs { std.sys.Env, std.sys.Fs } fails { mangaclean.lang.Problem } {
     let b = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.ModelMissing(path.clone()) }
+    if mangaclean.engine.is_locked(b) {
+        // The key is the text of the model's license, so the license must be there. See engine/lock.blood.
+        let license = std.sys.Fs.read(beside(mangaclean.engine.LICENSE_FILE)) catch { std.sys.IoError { .. } => fail mangaclean.lang.Problem.ModelLicense }
+        b = mangaclean.engine.open_kouzen_neo_licensed_model(b, license) ?? fail mangaclean.lang.Problem.ModelLicense
+    }
     mangaclean.engine.Network.read(b) catch { mangaclean.engine.BadModel { reason } => fail mangaclean.lang.Problem.ModelDamaged(reason) }
 }
 
 /// The app works without this model, only less neatly.
-priv fn open_fill(path: str) -> Option<mangaclean.engine.Network> needs { std.sys.Fs } fails { mangaclean.lang.Problem } {
+priv fn open_fill(path: str) -> Option<mangaclean.engine.Network> needs { std.sys.Env, std.sys.Fs } fails { mangaclean.lang.Problem } {
     let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
     if there { .Some(open_model(path)?) } else { .None }
 }

@@ -8,6 +8,9 @@
 *.obj
 /mangaclean
 
-# The model has its own license and is not part of the repository
-model/
+# Only the locked text model belongs in the repository, see MODEL-LICENSE.md
+*.onnx
+model/*
+!model/small.mtc.locked
+!model/hayai.mtc
 __pycache__/
