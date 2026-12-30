@@ -109,6 +109,10 @@ Both networks run in a small engine written in Blood, without ONNX Runtime or an
 | `lang/` | Texts and languages |
 | `tools/` | Model converters and the model lock |
 
+## Support
+
+If you like Inkleech, you can support it on [Ko-fi](https://ko-fi.com/kouzenakashi).
+
 ## License
 
 - **Code:** [GNU General Public License version 3](LICENSE).
