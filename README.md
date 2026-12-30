@@ -4,6 +4,8 @@
 
 # Inkleech
 
+[![BloodPkg](https://bloodpkg.org/badge/kouzen-neo/inkleech.svg)](https://bloodpkg.org/pkg/kouzen-neo/inkleech/)
+
 **Removes the text from manga and comic pages, on your own computer.**
 
 A small native desktop app written in [Blood](https://github.com/anomalyco/blood).<br>
